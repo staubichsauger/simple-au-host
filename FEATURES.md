@@ -2,11 +2,11 @@
 
 This is the concise feature inventory for SimpleAUHost. See the [complete user guide](docs/user-guide.md) for behavior and workflows.
 
-## App Mode
+## App mode
 
-### Multi-Track Mode
+### Multi-track mode
 
-Multi-track mode is the larger live rack workflow:
+Multi-track mode provides the live rack workflow:
 
 - multiple mono or stereo tracks
 - per-track input and output routing
@@ -16,7 +16,7 @@ Multi-track mode is the larger live rack workflow:
 - embedded plugin editor support
 - diagnostics for dropouts, callback timing, ring usage, and worker utilization
 
-## Audio Routing and Processing
+## Audio routing and processing
 
 - Core Audio device hosting through AUHAL
 - Audio Unit effect discovery from the installed system/plugin inventory
@@ -27,7 +27,7 @@ Multi-track mode is the larger live rack workflow:
   - `broadcast`
 - worker-thread processing for non-realtime paths
 
-## Sessions and Presets
+## Sessions and presets
 
 Managed files are stored under `~/Music/SAH`:
 
@@ -45,9 +45,9 @@ Current workflow support:
 - save and load full track chain presets
 - save and load parameter-only presets for compatible chains
 
-## Tune / Companion Control
+## Tune and Companion control
 
-Multi-track mode includes a centralized live-tuning workflow and local control surface intended for Bitfocus Companion and similar same-machine control workflows.
+Multi-track mode includes centralized tuning controls and a local API for Bitfocus Companion running on the same Mac.
 
 - local HTTP API on `127.0.0.1:52719`
 - connection/status feedback in the app
@@ -65,14 +65,14 @@ Multi-track mode includes a centralized live-tuning workflow and local control s
 
 The Companion module lives in `companion/simple-au-host/`. Installation and use are covered in [docs/companion.md](docs/companion.md).
 
-## Operational Constraints
+## Operational constraints
 
 - macOS only
 - microphone permission required before starting audio
 - input and output channels must come from the same selected hardware I/O device
 - no built-in sample-rate conversion path
 
-## Project State
+## Project state
 
 - `SimpleAUHostTests` covers session storage and compatibility, routing validation, tuner mapping, and Companion request parsing
 - SwiftLint is configured in `.swiftlint.yml`

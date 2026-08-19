@@ -1,12 +1,10 @@
 # SimpleAUHost
 
-SimpleAUHost is a macOS Audio Unit host for live tuning and parallel broadcast processing.
+SimpleAUHost is a macOS Audio Unit host for live tuning and parallel broadcast processing. It is built for recurring events where an audio engineer prepares the system and another operator runs it.
 
-It is designed for recurring live events that are prepared by someone with audio expertise and then operated by volunteers who should not have to learn a DAW or manage a professional live-plugin host. An expert can configure the devices, routing, tuning plugins, latency classes, processing chains, and Stream Deck layout in advance.
+The engineer configures devices, routing, plugins, latency, processing chains, and the Stream Deck layout. The operator builds the setlist, assigns song keys, and runs the show without touching the audio setup or opening plugin windows.
 
-Operators can then handle the parts that change for each event, such as building the song list, ordering songs, and assigning their keys. These tasks use a focused workflow that does not require changing the underlying audio setup or opening individual plugin interfaces.
-
-SimpleAUHost can automatically load a prepared show, open directly on the Perform tab, and start the audio engine when it launches. A startup show can also be used as a template, preserving the expert's original configuration while the operator saves event-specific copies.
+At launch, SimpleAUHost can load a prepared show, open the Perform tab, and start the audio engine. It can also load a show as a protected template so operators save event-specific copies instead of overwriting the original.
 
 ![SimpleAUHost Perform view with two tuning tracks, show management, an editable three-song setlist, and centralized key controls](docs/images/perform.jpg)
 
@@ -48,7 +46,7 @@ If you keep the app somewhere other than Applications, replace `/Applications/Si
 
 SimpleAUHost uses one device for both input and output. Choose an interface that exposes the inputs and outputs you need.
 
-## First Run
+## First run
 
 1. Open `SimpleAUHost.app`.
 2. Allow microphone access when macOS asks.
@@ -61,7 +59,7 @@ SimpleAUHost uses one device for both input and output. Choose an interface that
 
 Keep your volume low the first time you test a route. Live audio routing can create loud feedback if an output is physically feeding back into an input.
 
-## What It Does
+## What it does
 
 - Runs mono or stereo live tracks
 - Routes each track from chosen input channels to chosen output channels
@@ -85,7 +83,7 @@ Managed files are stored in your Music folder:
 - `~/Music/SAH/Chain Presets`
 - `~/Music/SAH/Parameter Presets`
 
-## Why Latency Classes Exist
+## Why latency classes exist
 
 A live tuning path needs the lowest practical latency, while a livestream mastering chain may contain heavier plugins but is less latency-sensitive. Making both paths share one processing buffer creates a compromise: a larger buffer adds unnecessary tuning latency, while a smaller buffer can make the mastering chain prone to dropouts.
 
@@ -99,7 +97,7 @@ This allows a low-latency tuning chain and a heavy livestream mastering chain to
 
 ![SimpleAUHost latency setup with separate realtime, buffered, and broadcast processing block sizes](docs/images/latency-setup.jpg)
 
-## Sessions and Presets
+## Sessions and presets
 
 Use sessions when you want to save the whole setup: device choice, tracks, routes, latency choices, and plugin chains.
 
@@ -107,7 +105,7 @@ Use chain presets when you want to reuse a complete plugin chain on another trac
 
 Use parameter presets when you want to reuse settings for a compatible chain without replacing the whole session.
 
-## Prepared Shows and Startup
+## Prepared shows and startup
 
 A saved show contains the device configuration, tracks, channel routing, latency classes, plugin chains, and tuning song list needed for an event.
 
@@ -121,7 +119,7 @@ SimpleAUHost can be configured to:
 
 Template mode protects the prepared source show. An expert can maintain one trusted technical configuration, while an operator loads it as a template, builds the setlist for the current event, and saves a separate dated copy. This is useful for churches and other organizations with changing weekly setlists and rotating volunteer operators.
 
-## Centralized Tuning and Supported Plugins
+## Centralized tuning and supported plugins
 
 SimpleAUHost provides a centralized tuning workflow in the Perform view. Operators can manage the current song, tuning on/off, musical key and scale, tuning strength, and the ordered setlist without opening the individual plugin interfaces.
 
@@ -140,9 +138,9 @@ SimpleAUHost also contains equivalent integration for [Simple Live Tune](https:/
 
 Waves and Waves Tune Real-Time are trademarks of Waves Audio Ltd. SimpleAUHost is an independent project and is not affiliated with, sponsored by, or endorsed by Waves Audio Ltd.
 
-## Tune, Setlist, Stream Deck, and Companion
+## Tune, setlist, Stream Deck, and Companion
 
-Each saved show can contain an ordered tuning setlist with a name, notes, and musical key for every song. Operators can easily add, duplicate, remove, and reorder songs as the setlist changes from week to week. During the event, selecting the next or previous song applies its key to the supported tuning plugins.
+Each saved show can contain an ordered tuning setlist with a name, notes, and musical key for every song. Operators can add, duplicate, remove, and reorder songs as the setlist changes. During the event, selecting the next or previous song applies its key to the supported tuning plugins.
 
 This provides a simple alternative to creating a separate scene or snapshot for every song or key. The operator manages the setlist directly, while the expert-prepared routing, plugin chains, and latency configuration remain unchanged.
 
@@ -178,7 +176,7 @@ Check the selected input channels, output channels, plugin bypass states, and yo
 
 Stop the engine, lower your output volume, and check that speakers are not feeding into live microphones.
 
-## More Information
+## More information
 
 - [Documentation hub](docs/README.md)
 - [Getting started](docs/getting-started.md)

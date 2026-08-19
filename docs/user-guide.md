@@ -1,4 +1,4 @@
-# Complete User Guide
+# Complete user guide
 
 This guide covers the complete SimpleAUHost app workflow. It is written for both the person who prepares the audio system and the person who runs a show.
 
@@ -47,7 +47,7 @@ Each card has these strength choices:
 | **Fast** | Stronger/faster correction using a predefined speed and transition pair. |
 | **Standard** | General-purpose predefined correction. |
 | **Slow** | More gradual predefined correction. |
-| **Custom** | Leaves the tuner’s current speed and transition values unchanged. |
+| **Custom** | Leaves the tuner's current speed and transition values unchanged. |
 
 When the engine is running, Fast/Standard/Slow are applied directly to supported tuner instances on that track. When stopped, the choice is saved and applied at the next start. If live parameter values do not match a preset, the app reports Custom.
 
@@ -55,9 +55,9 @@ When the engine is running, Fast/Standard/Slow are applied directly to supported
 
 The summary cards show:
 
-- **Instances** — recognized tuner inserts on enabled tracks;
-- **Applied** — the key currently regarded as active;
-- **State** — Active or Bypassed.
+- **Instances.** Recognized tuner inserts on enabled tracks.
+- **Applied.** The key currently regarded as active.
+- **State.** Active or Bypassed.
 
 **Tune Active** bypasses or enables all recognized running tuner instances. The state is also stored with the show.
 
@@ -86,7 +86,7 @@ The key controls let you prepare a change without applying it:
 3. Confirm the value shown under **Staged**.
 4. Choose **Apply** to make it active on all supported tuners.
 
-Choose **Save Song Key** to replace the selected song’s key with the staged value. Saving a song key also selects and applies that song.
+Choose **Save Song Key** to replace the selected song's key with the staged value. Saving a song key also selects and applies that song.
 
 Chromatic ignores the displayed root operationally. Unsupported spellings such as C-flat, E-sharp, F-flat, and B-sharp are not selectable.
 
@@ -117,10 +117,10 @@ Rack is where the technical show configuration is built.
 Use **Add Mono Track** or **Add Stereo Track**. Every track strip provides:
 
 - editable track name;
-- **Layout** — Mono or Stereo;
-- **Input** — starting hardware input channel;
-- **Output** — starting hardware output channel;
-- **Mode** — Realtime, Buffered, or Broadcast/Post;
+- **Layout.** Mono or Stereo.
+- **Input.** Starting hardware input channel.
+- **Output.** Starting hardware output channel.
+- **Mode.** Realtime, Buffered, or Broadcast/Post.
 - calculated latency readout;
 - **Enabled** switch.
 
@@ -131,7 +131,7 @@ Use **Remove** to delete a track. A new show always retains at least one track.
 ### Build an insert chain
 
 1. Choose **Add Plugin** to append an insert.
-2. Click the insert’s selector.
+2. Click the insert's selector.
 3. Search the discovered Audio Unit list and choose a plugin.
 4. Repeat to build the chain in signal-flow order.
 
@@ -160,7 +160,7 @@ Plugin parameters changed through the live editor are captured when the show or 
 
 ### Copy and paste processing
 
-**Copy FX** stores the source track’s complete insert list and plugin states in memory. **Paste FX** replaces the destination track’s processing with a fresh copy of that list.
+**Copy FX** stores the source track's complete insert list and plugin states in memory. **Paste FX** replaces the destination track's processing with a fresh copy of that list.
 
 Paste is available only while stopped. The copied processing is temporary and exists only in the running app; use a chain preset for reusable storage.
 
@@ -172,7 +172,7 @@ The two **Chain** buttons save and load `.sahchain` files in:
 ~/Music/SAH/Chain Presets
 ```
 
-A chain preset contains the track layout requirement, complete insert order, plugin identities, and saved plugin state. Loading replaces the destination track’s entire chain. Mono presets require a mono destination and stereo presets require stereo.
+A chain preset contains the track layout requirement, complete insert order, plugin identities, and saved plugin state. Loading replaces the destination track's entire chain. Mono presets require a mono destination and stereo presets require stereo.
 
 ### Parameter presets
 
@@ -263,9 +263,9 @@ The latency readout in Rack includes the selected buffering strategy and reporte
 
 A practical starting point is:
 
-- hardware: 32–64 frames for live monitoring, or 96–192 when stability is more important;
-- buffered: 2x–4x the hardware buffer;
-- broadcast: 4x–16x the hardware buffer;
+- Hardware: 32 to 64 frames for live monitoring, or 96 to 192 when stability matters more.
+- Buffered: 2x to 4x the hardware buffer.
+- Broadcast: 4x to 16x the hardware buffer.
 - broadcast preroll: 1x, increasing only if that path needs more protection.
 
 These are starting points, not guarantees. Plugin cost, channel count, interface drivers, and the Mac determine stable values. Use Show diagnostics during a realistic rehearsal.

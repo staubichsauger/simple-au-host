@@ -14,14 +14,14 @@ The app and module should use the same release version.
 ## Install the module
 
 1. Download `SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz` from the [SimpleAUHost release](https://github.com/staubichsauger/simple-au-host/releases/latest).
-2. Open Companion’s **Modules** page.
+2. Open Companion's **Modules** page.
 3. Choose **Import module package** and select the `.tgz` file. Do not extract it.
 4. Add a connection using the imported SimpleAUHost module.
 5. Set **Host** to `127.0.0.1`.
 6. Set **Port** to `52719`.
 7. Start SimpleAUHost and confirm the connection becomes OK.
 
-Companion 4’s module manager accepts a `.tgz` through **Import module package**; see the [official Companion module guide](https://companion.free/user-guide/v4.2/config/modules/) if the control has moved in your installed version.
+Companion 4's module manager accepts a `.tgz` through **Import module package**. See the [official Companion module guide](https://companion.free/user-guide/v4.2/config/modules/) if the control has moved in your installed version.
 
 In SimpleAUHost, **Setup > Companion Control** should say:
 
@@ -92,8 +92,8 @@ Use these to color buttons from actual application state rather than assuming an
 | `$(simpleauhost:staged_scale_mode)` | Staged scale |
 | `$(simpleauhost:staged_accidental)` | Staged accidental |
 | `$(simpleauhost:selected_song_title)` | Current setlist song |
-| `$(simpleauhost:previous_song_key_title)` | Previous song’s key |
-| `$(simpleauhost:next_song_key_title)` | Next song’s key |
+| `$(simpleauhost:previous_song_key_title)` | Previous song's key |
+| `$(simpleauhost:next_song_key_title)` | Next song's key |
 | `$(simpleauhost:song_position)` | One-based current position |
 | `$(simpleauhost:song_count)` | Number of songs |
 

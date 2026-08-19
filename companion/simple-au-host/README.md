@@ -1,16 +1,12 @@
-# SimpleAUHost Companion Module
+# SimpleAUHost Companion module
 
-This module provides first-class Stream Deck control for the live tuning and setlist workflow built into SimpleAUHost.
+This module adds Stream Deck control for SimpleAUHost's tuning and setlist workflow.
 
 For module installation, an operator workflow, suggested button layout, API reference, and troubleshooting, see the repository's [Bitfocus Companion and Stream Deck guide](../../docs/companion.md).
 
-It is intended for recurring events in which an expert prepares the audio and tuning system while volunteer operators handle the changing weekly setlist and run the show.
+An engineer can prepare the audio system while operators update the setlist and run the show. Each song stores its key. Companion can step through the list and display the current song, adjacent keys, and position without creating a scene or snapshot for every key.
 
-Operators can build the song list directly in SimpleAUHost without editing the underlying audio configuration. Each song carries its musical key, and Companion can step through the list while displaying the current song, adjacent keys, and song position. This provides a simpler alternative to representing every song or key as a separate scene or snapshot.
-
-The module connects to the local HTTP control API exposed by SimpleAUHost and provides actions, feedbacks, and variables for the app's actual tuning and setlist state.
-
-The Companion module is an optional remote control for the centralized tuning workflow in SimpleAUHost's Perform view. It does not communicate with Audio Units directly. Actions sent through Companion update the same tuning state, setlist, and supported plugin instances controlled by the app.
+The module connects to SimpleAUHost's local HTTP API. Its actions update the same tuning state, setlist, and supported plugin instances shown in the Perform view. It does not communicate with Audio Units directly.
 
 SimpleAUHost currently maps that state to installed Waves Tune Real-Time instances. Equivalent integration for the forthcoming Simple Live Tune plugin is already implemented, although Simple Live Tune has not yet been released.
 

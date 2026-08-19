@@ -26,7 +26,7 @@ Check all of the following:
 - Every enabled input/output span exists on the selected interface.
 - No two enabled tracks use the same output channel.
 - Buffered/Broadcast sizes are whole multiples of the hardware buffer.
-- Required Audio Units are installed and compatible with the track’s mono/stereo layout.
+- Required Audio Units are installed and compatible with the track's mono/stereo layout.
 
 The start-failure dialog lists all detected validation failures, not just the first one.
 
@@ -74,7 +74,7 @@ Stop the engine immediately and lower the physical output level. Check:
 ## A plugin is missing
 
 - Confirm it is installed as an Audio Unit effect, not only VST/VST3/AAX.
-- Validate or rescan it with the vendor’s installer or macOS Audio Unit tools.
+- Validate or rescan it with the vendor's installer or macOS Audio Unit tools.
 - Restart SimpleAUHost after installing or removing plugins.
 - Check architecture compatibility on Apple silicon.
 
@@ -87,7 +87,7 @@ The embedded editor uses the live Audio Unit instance:
 - show the Rack inspector panel;
 - select **Plugin** rather than Tuning.
 
-Some Audio Units may provide no custom editor or may fail to create one. Try the insert’s pop-out editor button and check the app status.
+Some Audio Units do not provide a custom editor or fail to create one. Try the insert's pop-out editor button and check the app status.
 
 ## A chain preset will not load
 

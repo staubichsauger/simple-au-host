@@ -2,7 +2,7 @@
 
 This document is for people building or modifying SimpleAUHost. If you only want to use the app, start with `README.md`.
 
-## Repository Layout
+## Repository layout
 
 - `SimpleAUHost/` - the macOS SwiftUI app and audio engine
 - `SimpleAUHostTests/` - unit tests
@@ -96,7 +96,7 @@ The realtime engine lives under `SimpleAUHost/Audio/`:
 
 `SimpleAUHost/Support/FloatRingBuffer.{h,c}` provides the lock-free C ring buffer and atomic counters used by the audio engine. Swift accesses it through `SimpleAUHost/Support/SimpleAUHost-Bridging-Header.h`.
 
-## Audio Design Notes
+## Audio design notes
 
 SimpleAUHost hosts one Core Audio I/O device directly through AUHAL input/output units, not through `AVAudioEngine`.
 
@@ -108,7 +108,7 @@ Microphone permission gating happens in the view model before the controller is 
 
 The project links `Network.framework`; the local Companion control surface is an in-process HTTP server, not a separate helper app or daemon.
 
-## Multi-Track Mode
+## Multi-track mode
 
 `MultiTrackViewModel` builds a `MultiTrackHostConfiguration` from global device settings plus a dynamic list of enabled tracks. It is responsible for track sanitization, per-track routing validation, validation of buffered/broadcast internal buffer sizes, and managed session/preset persistence.
 
@@ -137,7 +137,7 @@ Multi-track sessions can be saved, loaded, and tracked for unsaved changes. Clos
 
 The multi-track flow also exposes a local Companion control API at `http://127.0.0.1:52719` for tune key staging and apply actions.
 
-## Working on the Project
+## Working on the project
 
 Prefer changing view models when adjusting validation, persistence, session state, Companion control behavior, or UI-derived configuration.
 

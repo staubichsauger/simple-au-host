@@ -1,4 +1,4 @@
-# Getting Started
+# Getting started
 
 This guide takes you from a downloaded release to a working one-track show. For explanations of every control, continue with the [Complete User Guide](user-guide.md).
 

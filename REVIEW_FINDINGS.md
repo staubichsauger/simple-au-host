@@ -1,4 +1,4 @@
-# SimpleAUHost Review Findings
+# SimpleAUHost review findings
 
 I reviewed the app end to end without editing source. I also ran validation:
 
@@ -6,7 +6,7 @@ I reviewed the app end to end without editing source. I also ran validation:
 
 `npm run build` in `companion/simple-au-host` succeeded.
 
-## Highest-Risk Findings
+## Highest-risk findings
 
 1. **Companion HTTP parser can be crashed by malformed `Content-Length`.**  
    [CompanionControl.swift](SimpleAUHost/CompanionControl.swift:331) parses `content-length` as any `Int`; a negative value makes `bodyOffset..<totalLength` invalid at line 337. Also no max header/body size or connection timeout, so a client can grow memory indefinitely.
@@ -56,7 +56,7 @@ I reviewed the app end to end without editing source. I also ran validation:
    **Status:** Implemented in checkpoint `point-6-capture-buffer-capacity`.
 
 
-## Audio/Realtime Concerns
+## Audio and realtime concerns
 
 - Separate input/output devices with the same nominal sample rate can still drift. The app checks nominal sample rate, but not clock sync. Long-running live routing across two independent interfaces can underrun/overrun over time.
 
@@ -91,7 +91,7 @@ I reviewed the app end to end without editing source. I also ran validation:
   **Status:** Implemented in checkpoint `audio-skip-bad-core-audio-devices`.
 
 
-## UX/Product Gaps
+## UX and product gaps
 
 - Rack insert management is incomplete: the view model has remove/reorder methods, but the UI only exposes add/select at [MultiTrackView.swift](SimpleAUHost/MultiTrackView.swift:1022). Users can't cleanly remove or reorder inserts.
 
@@ -119,7 +119,7 @@ I reviewed the app end to end without editing source. I also ran validation:
   **Comments:** thats fine
 
 
-## Feature Ideas
+## Feature ideas
 
 - Add track gain, mute/solo, pan, meters, and output bus/summing mode.
 
@@ -166,6 +166,6 @@ I reviewed the app end to end without editing source. I also ran validation:
   **Status:** Implemented in checkpoint `tests-add-session-store-and-migration-coverage`.
 
 
-Overall: the app has a solid shape and an ambitious low-latency architecture, but I'd prioritize hardening the Companion HTTP server, unsaved-session handling, live Audio Unit synchronization, and plugin editor lifetime before adding bigger features.
+The review found four priorities: harden the Companion HTTP server, protect unsaved sessions, synchronize live Audio Unit access, and fix the plugin editor lifetime. Address these before adding larger features.
 
 **Comments:** thanks!
