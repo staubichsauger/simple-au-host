@@ -139,7 +139,8 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 	}
 	state: SimpleAUHostState | null = null
 	pollTimer: NodeJS.Timeout | null = null
-	private activeRequests = new Set<http.ClientRequest>()
+	private activePollRequests = new Set<http.ClientRequest>()
+	private activeActionRequests = new Set<http.ClientRequest>()
 	private configGeneration = 0
 	private requestSequence = 0
 	private lastCommittedActionSequence = 0
@@ -159,7 +160,7 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 
 	async destroy(): Promise<void> {
 		this.isDestroyed = true
-		this.stopPolling()
+		this.stopPolling(true)
 	}
 
 	async configUpdated(config: ModuleConfig): Promise<void> {
@@ -578,16 +579,22 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 		void this.runPollLoop(generation)
 	}
 
-	private stopPolling(): void {
+	private stopPolling(cancelActions = false): void {
 		this.configGeneration += 1
 		if (this.pollTimer) {
 			clearTimeout(this.pollTimer)
 			this.pollTimer = null
 		}
-		for (const request of Array.from(this.activeRequests)) {
+		for (const request of Array.from(this.activePollRequests)) {
 			request.destroy(new Error('Request cancelled.'))
 		}
-		this.activeRequests.clear()
+		this.activePollRequests.clear()
+		if (cancelActions) {
+			for (const request of Array.from(this.activeActionRequests)) {
+				request.destroy(new Error('Request cancelled.'))
+			}
+			this.activeActionRequests.clear()
+		}
 	}
 
 	private async runPollLoop(generation: number): Promise<void> {
@@ -660,7 +667,10 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 				throw new Error(response.body.message || `HTTP ${response.statusCode}`)
 			}
 
-			this.lastCommittedActionSequence = Math.max(this.lastCommittedActionSequence, sequence)
+			if (sequence < this.lastCommittedActionSequence) {
+				return
+			}
+			this.lastCommittedActionSequence = sequence
 			this.state = response.body.state
 			this.updateStatus(InstanceStatus.Ok)
 			this.updateVariableValues()
@@ -691,12 +701,14 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 			let settled = false
 			let deadlineTimer: NodeJS.Timeout | null = null
 
+			const requestSet = method === 'POST' ? this.activeActionRequests : this.activePollRequests
+
 			const cleanup = () => {
 				if (deadlineTimer) {
 					clearTimeout(deadlineTimer)
 					deadlineTimer = null
 				}
-				this.activeRequests.delete(request)
+				requestSet.delete(request)
 			}
 
 			const succeed = (value: ModuleHttpResponse<T>) => {
@@ -782,7 +794,7 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 				}
 			)
 
-			this.activeRequests.add(request)
+			requestSet.add(request)
 
 			deadlineTimer = setTimeout(() => {
 				const timeoutError = new Error(`Request timed out after ${SimpleAUHostModule.requestTimeoutMs}ms.`)

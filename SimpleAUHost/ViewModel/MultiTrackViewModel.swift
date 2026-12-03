@@ -139,12 +139,16 @@ final class MultiTrackViewModel: ObservableObject {
         let controller = controller
         if Thread.isMainThread {
             MainActor.assumeIsolated {
+                embeddedPluginEditorSession?.invalidate()
+                embeddedPluginEditorSession = nil
                 controller.closePluginEditorWindows()
             }
             controller.stop()
         } else {
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated {
+                    embeddedPluginEditorSession?.invalidate()
+                    embeddedPluginEditorSession = nil
                     controller.closePluginEditorWindows()
                 }
             }
@@ -641,6 +645,9 @@ final class MultiTrackViewModel: ObservableObject {
                 _ = try self.controller.applyTuneKeySelection(self.tuneState.appliedKey.normalized)
                 self.syncTuneStrengthSelectionsFromRunningEngine()
                 self.isRunning = true
+                // Capture baseline state for untouched inserts without marking dirty so
+                // subsequent live knob edits can be accurately detected on Stop or Quit.
+                self.captureLivePluginStates(marksSessionDirty: false)
                 self.refreshTrackPluginLatencyFrames()
                 self.refreshPublishedTelemetry()
                 self.startAudioDropoutMonitoring()
@@ -751,7 +758,8 @@ final class MultiTrackViewModel: ObservableObject {
             guard let liveStatesByInsertID = liveStatesByTrackID[track.id] else { continue }
             for insert in track.plugins {
                 if let liveData = liveStatesByInsertID[insert.id],
-                   liveData != insert.pluginStateData {
+                   let savedData = insert.pluginStateData,
+                   liveData != savedData {
                     return true
                 }
             }

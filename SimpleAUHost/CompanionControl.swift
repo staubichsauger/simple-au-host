@@ -179,20 +179,17 @@ final class CompanionControlServer: @unchecked Sendable {
             stateHandler(.starting(url: url))
 
             listener.stateUpdateHandler = { [weak self, weak listener] state in
-                guard let self else { return }
+                guard let self, let listener, self.listener === listener else { return }
                 switch state {
                 case .ready:
                     self.stateHandler?(.listening(url: url))
                 case .failed(let error):
-                    if self.listener === listener {
-                        self.listener?.cancel()
-                        self.listener = nil
-                    }
+                    listener.stateUpdateHandler = nil
+                    self.listener = nil
+                    listener.cancel()
                     self.stateHandler?(.failed(message: error.localizedDescription))
                 case .cancelled:
-                    if self.listener === listener {
-                        self.listener = nil
-                    }
+                    self.listener = nil
                     self.stateHandler?(.stopped)
                 default:
                     break
@@ -290,7 +287,7 @@ func parseCompanionControlHTTPRequest(
 ) -> ParsedCompanionControlRequest {
     let delimiter = Data([13, 10, 13, 10])
     guard let headerRange = buffer.range(of: delimiter) else {
-        if buffer.count > maximumHeaderBytes {
+        if buffer.count > maximumHeaderBytes + delimiter.count {
             return .tooLarge("Request headers are too large.")
         }
         return .incomplete

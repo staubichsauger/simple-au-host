@@ -156,6 +156,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     /// means the runtime has been invalidated and callbacks should output silence.
     private let runtimeInvalidatedFlag = AtomicCounter()
     private let callbackFrameCapacityExceededFlag = AtomicCounter()
+    private let isAcceptingEditorsFlag = AtomicCounter()
     private var stagedOutputThread: Thread?
     private let shouldRunStagedOutputFlag = AtomicCounter()
     /// Retains any worker shard whose third-party Audio Unit hung past the
@@ -230,6 +231,18 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                 try applyBufferSize(configuration.bufferSize, to: configuration.outputDevice.id)
             }
 
+            let actualAppliedBufferSize: Int
+            if let currentAppliedBufferSize: UInt32 = try? getAudioObjectScalarProperty(
+                objectID: configuration.inputDevice.id,
+                selector: kAudioDevicePropertyBufferFrameSize,
+                scope: kAudioObjectPropertyScopeGlobal,
+                element: kAudioObjectPropertyElementMain
+            ) {
+                actualAppliedBufferSize = Int(currentAppliedBufferSize)
+            } else {
+                actualAppliedBufferSize = configuration.bufferSize
+            }
+
             runtimeStateLock.lock()
             self.configuration = configuration
             runtimeStateLock.unlock()
@@ -254,7 +267,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                 return try TrackRuntime(
                     configuration: track,
                     plugins: resolvedPlugins,
-                    sampleRate: configuration.inputDevice.nominalSampleRate,
+                    sampleRate: liveInputSampleRate,
                     hardwareBufferSize: configuration.bufferSize,
                     internalBufferFrames: configuration.latencyBufferSettings.internalFrames(
                         for: track.latencyClass,
@@ -275,7 +288,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
             runtimeStateLock.unlock()
             try prepareBufferedWorkerShards()
 
-            try createAndConfigureIOUnits(for: configuration)
+            try createAndConfigureIOUnits(for: configuration, sampleRate: liveInputSampleRate)
             let actualInputMaxFrames = try actualMaximumFramesPerSlice(for: inputUnit)
             let actualOutputMaxFrames = try actualMaximumFramesPerSlice(for: outputUnit)
             callbackFrameCapacity = min(
@@ -291,11 +304,16 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
             )
             outputDeviceWorkgroup = fetchAudioDeviceWorkgroup(deviceID: configuration.outputDevice.id)
             try prepareStagedOutputBuffers(outputChannelCount: configuration.outputDevice.outputChannelCount)
-            installDeviceObservers(for: configuration)
+            installDeviceObservers(
+                for: configuration,
+                expectedBufferSize: actualAppliedBufferSize,
+                expectedSampleRate: liveInputSampleRate
+            )
             if !stagedOutputGroups.isEmpty {
                 startStagedOutputWorker()
             }
             startBufferedWorkers()
+            isAcceptingEditorsFlag.store(1)
 
             if let outputUnit {
                 try checkStatus(AudioOutputUnitStart(outputUnit), "Failed to start multi-track output audio")
@@ -585,6 +603,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     }
 
     private func beginStopOnLifecycleQueue() {
+        isAcceptingEditorsFlag.store(0)
         requestBufferedWorkersStop()
         requestStagedOutputWorkerStop()
         deviceObserver.stop()
@@ -609,8 +628,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     }
 
     private func joinStoppedOnLifecycleQueue() {
-        joinBufferedWorkers()
-        joinStagedOutputWorker()
+        let stopDeadline = DispatchTime.now() + .seconds(5)
+        let bufferedExitedCleanly = joinBufferedWorkers(deadline: stopDeadline)
+        let stagedExitedCleanly = joinStagedOutputWorker(deadline: stopDeadline)
+        let hadWedgedWorker = !bufferedExitedCleanly || !stagedExitedCleanly
 
         // Retire the runtime collections under the lock so concurrent readers
         // (e.g. the telemetry monitor task) never observe a mid-mutation array.
@@ -646,7 +667,9 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         callbackFrameCapacity = 0
         nextExpectedInputSampleTime = nil
         nextExpectedOutputSampleTime = nil
-        clearRuntimeStatus()
+        if !hadWedgedWorker {
+            clearRuntimeStatus()
+        }
         priorityController.deactivate()
         withExtendedLifetime(retiredTrackRuntimes) {}
         withExtendedLifetime(retiredWorkerShards) {}
@@ -654,7 +677,8 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
 
     @MainActor
     func openPluginEditor(for trackID: UUID, pluginID: UUID? = nil) async throws {
-        guard let runtime = currentTrackRuntimes().first(where: { $0.configuration.id == trackID }) else {
+        guard isAcceptingEditorsFlag.load() != 0,
+              let runtime = currentTrackRuntimes().first(where: { $0.configuration.id == trackID }) else {
             throw AudioHostError("Start the engine before opening a plugin editor.")
         }
         guard runtime.hasOpenablePluginEditor else {
@@ -671,8 +695,9 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         }
 
         let editorSession = try await runtime.makePluginEditorSession(pluginID: pluginID)
-        // Verify the engine did not stop or restart while editor creation awaited.
-        guard currentTrackRuntimes().contains(where: { $0 === runtime }) else {
+        // Verify the engine did not begin stopping or restart while editor creation awaited.
+        guard isAcceptingEditorsFlag.load() != 0,
+              currentTrackRuntimes().contains(where: { $0 === runtime }) else {
             editorSession.invalidate()
             throw AudioHostError("The audio engine stopped while opening the plugin editor.")
         }
@@ -704,7 +729,8 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
 
     @MainActor
     func makeHostedPluginEditorSession(for trackID: UUID, pluginID: UUID? = nil) async throws -> HostedPluginEditorSession {
-        guard let runtime = currentTrackRuntimes().first(where: { $0.configuration.id == trackID }) else {
+        guard isAcceptingEditorsFlag.load() != 0,
+              let runtime = currentTrackRuntimes().first(where: { $0.configuration.id == trackID }) else {
             throw AudioHostError("Start the engine before opening a plugin editor.")
         }
         guard runtime.hasOpenablePluginEditor else {
@@ -712,7 +738,8 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         }
 
         let editorSession = try await runtime.makePluginEditorSession(pluginID: pluginID)
-        guard currentTrackRuntimes().contains(where: { $0 === runtime }) else {
+        guard isAcceptingEditorsFlag.load() != 0,
+              currentTrackRuntimes().contains(where: { $0 === runtime }) else {
             editorSession.invalidate()
             throw AudioHostError("The audio engine stopped while opening the plugin editor.")
         }
@@ -797,7 +824,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         runtimeStateLock.unlock()
     }
 
-    private func createAndConfigureIOUnits(for configuration: MultiTrackHostConfiguration) throws {
+    private func createAndConfigureIOUnits(
+        for configuration: MultiTrackHostConfiguration,
+        sampleRate: Double
+    ) throws {
         inputUnit = try createHALOutputUnit()
         outputUnit = try createHALOutputUnit()
 
@@ -809,8 +839,8 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         var disableIO: UInt32 = 0
         var currentInputDevice = configuration.inputDevice.id
         var currentOutputDevice = configuration.outputDevice.id
-        var inputFormat = streamFormat(channels: UInt32(configuration.inputDevice.inputChannelCount), sampleRate: configuration.inputDevice.nominalSampleRate)
-        var outputFormat = streamFormat(channels: UInt32(configuration.outputDevice.outputChannelCount), sampleRate: configuration.outputDevice.nominalSampleRate)
+        var inputFormat = streamFormat(channels: UInt32(configuration.inputDevice.inputChannelCount), sampleRate: sampleRate)
+        var outputFormat = streamFormat(channels: UInt32(configuration.outputDevice.outputChannelCount), sampleRate: sampleRate)
         var inputCallback = AURenderCallbackStruct(inputProc: Self.inputCallback, inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
         var outputCallback = AURenderCallbackStruct(inputProc: Self.outputCallback, inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
         var maxFrames = maxFramesPerSlice
@@ -1028,6 +1058,17 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
 
         let bytes = UInt32(frameCount * MemoryLayout<Float>.size)
         for bufferIndex in 0..<outputBuffers.count {
+            let capacityBytes = outputBuffers[bufferIndex].mDataByteSize
+            guard capacityBytes == 0 || capacityBytes >= bytes else {
+                let safeFrames = Int(capacityBytes) / MemoryLayout<Float>.size
+                if safeFrames > 0, let destination = outputBuffers[bufferIndex].mData?.assumingMemoryBound(to: Float.self) {
+                    clearAudioBuffer(destination, frameCount: safeFrames)
+                }
+                recordDroppedFrames(inNumberFrames)
+                return kAudioUnitErr_TooManyFramesToProcess
+            }
+        }
+        for bufferIndex in 0..<outputBuffers.count {
             outputBuffers[bufferIndex].mDataByteSize = bytes
             if let destination = outputBuffers[bufferIndex].mData?.assumingMemoryBound(to: Float.self) {
                 clearAudioBuffer(destination, frameCount: frameCount)
@@ -1124,9 +1165,8 @@ private extension MultiTrackAudioHostController {
     }
 
     func startBufferedWorkers() {
-        let workgroup = outputDeviceWorkgroup
         for shard in bufferedWorkerShards {
-            shard.startWorker(workgroup: workgroup)
+            shard.startWorker()
         }
     }
 
@@ -1136,13 +1176,17 @@ private extension MultiTrackAudioHostController {
         }
     }
 
-    func joinBufferedWorkers() {
+    @discardableResult
+    func joinBufferedWorkers(deadline: DispatchTime = .now() + .seconds(5)) -> Bool {
+        var allExitedCleanly = true
         for shard in bufferedWorkerShards {
-            if !shard.joinStopped() {
+            if !shard.joinStopped(deadline: deadline) {
+                allExitedCleanly = false
                 detachedWedgedShards.append(shard)
                 invalidateRuntime("Audio worker shard \(shard.id) did not respond during stop. A plugin may be hung.")
             }
         }
+        return allExitedCleanly
     }
 
     func stopBufferedWorkers() {
@@ -1189,14 +1233,18 @@ private extension MultiTrackAudioHostController {
         stagedOutputWakeup.signal()
     }
 
-    func joinStagedOutputWorker() {
+    @discardableResult
+    func joinStagedOutputWorker(deadline: DispatchTime = .now() + .seconds(5)) -> Bool {
+        var exitedCleanly = true
         if stagedOutputThread != nil {
-            if stagedOutputExitGroup.wait(timeout: .now() + .seconds(5)) == .timedOut {
-                NSLog("SimpleAUHost: staged output worker did not exit within 5 seconds; detaching stalled worker.")
+            if stagedOutputExitGroup.wait(timeout: deadline) == .timedOut {
+                NSLog("SimpleAUHost: staged output worker did not exit before deadline; detaching stalled worker.")
                 invalidateRuntime("Audio staged output worker did not respond during stop.")
+                exitedCleanly = false
             }
         }
         stagedOutputThread = nil
+        return exitedCleanly
     }
 
     func stopStagedOutputWorker() {
@@ -1383,7 +1431,11 @@ private extension MultiTrackAudioHostController {
         return Int(frames)
     }
 
-    func installDeviceObservers(for configuration: MultiTrackHostConfiguration) {
+    func installDeviceObservers(
+        for configuration: MultiTrackHostConfiguration,
+        expectedBufferSize: Int,
+        expectedSampleRate: Double
+    ) {
         var observedDevices = [configuration.inputDevice.id]
         if configuration.outputDevice.id != configuration.inputDevice.id {
             observedDevices.append(configuration.outputDevice.id)
@@ -1391,8 +1443,8 @@ private extension MultiTrackAudioHostController {
 
         deviceObserver.startMonitoring(
             deviceIDs: observedDevices,
-            expectedBufferSize: configuration.bufferSize,
-            expectedSampleRate: configuration.inputDevice.nominalSampleRate
+            expectedBufferSize: expectedBufferSize,
+            expectedSampleRate: expectedSampleRate
         ) { [weak self] message in
             self?.invalidateRuntime(message)
         }

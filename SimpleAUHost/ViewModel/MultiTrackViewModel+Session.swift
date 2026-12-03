@@ -126,14 +126,21 @@ extension MultiTrackViewModel {
     }
 
     func saveSessionAsync(to url: URL) async throws {
-        let sessionFile = makeSessionFile()
+        let sessionFile = makeSessionFile(marksSessionDirty: false)
         let savedEditRevision = sessionEditRevision
+        let savedLoadGeneration = sessionLoadGeneration
         try await Task.detached(priority: .userInitiated) {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(sessionFile)
             try data.write(to: url, options: .atomic)
         }.value
+
+        // If another show was loaded while the write was in flight, do not
+        // overwrite the newly loaded show's URL or dirty state.
+        guard sessionLoadGeneration == savedLoadGeneration else {
+            return
+        }
 
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
@@ -178,7 +185,7 @@ extension MultiTrackViewModel {
         }.value
 
         guard loadGeneration == sessionLoadGeneration, !isRunning else {
-            return
+            throw CancellationError()
         }
 
         sessionDeviceResolutionAlert = nil
@@ -262,6 +269,7 @@ extension MultiTrackViewModel {
         updateSessionWarnings()
 
         isApplyingSessionState = false
+        sessionEditRevision &+= 1
         hasUnsavedChanges = false
         statusMessage = "Loaded \(currentSessionName)."
     }
@@ -341,8 +349,8 @@ extension MultiTrackViewModel {
         broadcastPrerollMultiplier = latencyBufferSettings.broadcastPrerollMultiplier
     }
 
-    func makeSessionFile() -> MultiTrackSessionFile {
-        captureLivePluginStates()
+    func makeSessionFile(marksSessionDirty: Bool = false) -> MultiTrackSessionFile {
+        captureLivePluginStates(marksSessionDirty: marksSessionDirty)
         return MultiTrackSessionFile(
             name: currentSessionURL.map(sessionDisplayName(for:)) ?? currentSessionName,
             inputDeviceUID: selectedInputDevice?.uid,
@@ -354,12 +362,13 @@ extension MultiTrackViewModel {
         )
     }
 
-    func captureLivePluginStates() {
+    func captureLivePluginStates(marksSessionDirty: Bool = true) {
         guard isRunning else { return }
         let pluginStates = controller.pluginStateSnapshot()
         guard !pluginStates.isEmpty else { return }
         var updatedTracks = tracks
         var didChange = false
+        var didModifyExistingState = false
         for index in updatedTracks.indices {
             let trackID = updatedTracks[index].id
             guard let pluginStateMap = pluginStates[trackID] else { continue }
@@ -367,6 +376,9 @@ extension MultiTrackViewModel {
                 let pluginID = updatedTracks[index].plugins[pluginIndex].id
                 if let pluginState = pluginStateMap[pluginID],
                    updatedTracks[index].plugins[pluginIndex].pluginStateData != pluginState {
+                    if updatedTracks[index].plugins[pluginIndex].pluginStateData != nil {
+                        didModifyExistingState = true
+                    }
                     updatedTracks[index].plugins[pluginIndex].pluginStateData = pluginState
                     didChange = true
                 }
@@ -377,6 +389,10 @@ extension MultiTrackViewModel {
         isApplyingSessionState = true
         tracks = updatedTracks
         isApplyingSessionState = previousApplyingState
+        if marksSessionDirty && didModifyExistingState {
+            sessionEditRevision &+= 1
+            hasUnsavedChanges = true
+        }
     }
 
     func updateSessionNameIfNeeded() {

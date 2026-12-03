@@ -151,6 +151,17 @@ extension MultiTrackAudioHostController.TrackRuntime {
         }
     }
 
+    private func wavesTuneStrengthParameterIDs(
+        for control: PluginRuntime
+    ) throws -> (speed: AudioUnitParameterID, noteTransition: AudioUnitParameterID) {
+        if let cached = cachedWavesTuneStrengthParameterIDs[control.insert.id] {
+            return cached
+        }
+        let resolved = try WavesTuneRealtimeParameterMap.resolveStrengthParameterIDs(for: control)
+        cachedWavesTuneStrengthParameterIDs[control.insert.id] = resolved
+        return resolved
+    }
+
     func applyWavesTuneRealtimeStrength(_ strength: TuneStrengthPreset) throws -> Int {
         guard let speed = strength.speed,
               let noteTransition = strength.noteTransition else {
@@ -158,7 +169,7 @@ extension MultiTrackAudioHostController.TrackRuntime {
         }
 
         return try applyToWavesTuneRealtimeControls { control in
-            let parameterIDs = try WavesTuneRealtimeParameterMap.resolveStrengthParameterIDs(for: control)
+            let parameterIDs = try wavesTuneStrengthParameterIDs(for: control)
             let speedValue = try WavesTuneRealtimeParameterMap.parameterValue(
                 for: parameterIDs.speed,
                 displayValue: speed,
@@ -186,7 +197,11 @@ extension MultiTrackAudioHostController.TrackRuntime {
         var resolvedPreset: TuneStrengthPreset?
 
         for control in plugins where WavesTuneRealtimeParameterMap.matches(control.pluginInfo) {
-            let values = try WavesTuneRealtimeParameterMap.strengthValues(for: control)
+            let parameterIDs = try wavesTuneStrengthParameterIDs(for: control)
+            let values = (
+                speed: try control.displayedParameterValue(for: parameterIDs.speed),
+                noteTransition: try control.displayedParameterValue(for: parameterIDs.noteTransition)
+            )
             let preset = TuneStrengthPreset.matchingDisplayValues(
                 speed: values.speed,
                 noteTransition: values.noteTransition
@@ -203,15 +218,25 @@ extension MultiTrackAudioHostController.TrackRuntime {
     }
 
     private func applyToWavesTuneRealtimeControls(
-        _ body: (any PluginParameterControl) throws -> Void
+        _ body: (PluginRuntime) throws -> Void
     ) throws -> Int {
         var affectedControls = 0
+        var firstError: Error?
 
         for control in plugins where WavesTuneRealtimeParameterMap.matches(control.pluginInfo) {
-            try body(control)
-            affectedControls += 1
+            do {
+                try body(control)
+                affectedControls += 1
+            } catch {
+                if firstError == nil {
+                    firstError = error
+                }
+            }
         }
 
+        if let firstError {
+            throw firstError
+        }
         return affectedControls
     }
 }

@@ -145,7 +145,7 @@ extension MultiTrackAudioHostController {
             }
         }
 
-        func startWorker(workgroup: os_workgroup_t?) {
+        func startWorker() {
             shouldRunFlag.store(1)
             waitingForOutputSpaceFlag.reset()
             let exitGroup = self.exitGroup
@@ -155,7 +155,7 @@ extension MultiTrackAudioHostController {
                 defer {
                     exitGroup.leave()
                 }
-                self?.workerLoop(workgroup: workgroup)
+                self?.workerLoop()
             }
             workerThread.name = "SimpleAUHost.TrackShard.\(latencyClass.rawValue).\(id)"
             workerThread.qualityOfService = .userInteractive
@@ -177,11 +177,11 @@ extension MultiTrackAudioHostController {
         }
 
         @discardableResult
-        func joinStopped() -> Bool {
+        func joinStopped(deadline: DispatchTime = .now() + .seconds(5)) -> Bool {
             var exitedCleanly = true
             if workerThread != nil {
-                if exitGroup.wait(timeout: .now() + .seconds(5)) == .timedOut {
-                    NSLog("SimpleAUHost: worker shard \(id) did not exit within 5 seconds; detaching stalled worker.")
+                if exitGroup.wait(timeout: deadline) == .timedOut {
+                    NSLog("SimpleAUHost: worker shard \(id) did not exit before deadline; detaching stalled worker.")
                     exitedCleanly = false
                 }
             }
@@ -211,12 +211,10 @@ extension MultiTrackAudioHostController {
             shouldRunFlag.load() != 0
         }
 
-        private func workerLoop(workgroup: os_workgroup_t?) {
+        private func workerLoop() {
             guard processingFrames > 0 else { return }
             promoteCurrentThreadToAudioWorkerQoS(QOS_CLASS_USER_INTERACTIVE)
-            withAudioWorkgroup(workgroup) {
-                runWorkerLoop()
-            }
+            runWorkerLoop()
         }
 
         private func runWorkerLoop() {

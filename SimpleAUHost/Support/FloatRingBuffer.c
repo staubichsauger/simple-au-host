@@ -230,6 +230,21 @@ uint64_t SAHAtomicCounterExchange(SAHAtomicCounter *counter, uint64_t value) {
     return atomic_exchange_explicit(&counter->value, value, memory_order_acq_rel);
 }
 
+bool SAHAtomicCounterCompareExchange(SAHAtomicCounter *counter, uint64_t expected, uint64_t desired) {
+    if (counter == NULL) {
+        return false;
+    }
+
+    uint64_t current = expected;
+    return atomic_compare_exchange_strong_explicit(
+        &counter->value,
+        &current,
+        desired,
+        memory_order_acq_rel,
+        memory_order_acquire
+    );
+}
+
 void SAHAtomicCounterIncrement(SAHAtomicCounter *counter) {
     if (counter == NULL) {
         return;

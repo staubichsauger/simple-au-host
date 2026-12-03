@@ -24,6 +24,7 @@ struct MultiTrackView: View {
     @State private var pendingSessionLoadRequest: PendingSessionLoadRequest?
     @State private var showsNewSessionConfirmation = false
     @State private var tuningPopoutPanel: NSPanel?
+    @State private var tuningPopoutCloseObserver: NSObjectProtocol?
 
     init(closeCoordinator: AppCloseCoordinator) {
         self.closeCoordinator = closeCoordinator
@@ -65,6 +66,11 @@ struct MultiTrackView: View {
         .onDisappear {
             viewModel.setTelemetryPublishingEnabled(false)
             viewModel.clearEmbeddedPluginEditor()
+            if let observer = tuningPopoutCloseObserver {
+                NotificationCenter.default.removeObserver(observer)
+                tuningPopoutCloseObserver = nil
+            }
+            tuningPopoutPanel?.contentViewController = nil
             tuningPopoutPanel?.close()
             tuningPopoutPanel = nil
             closeCoordinator.updateHandler(nil)
@@ -275,12 +281,19 @@ struct MultiTrackView: View {
         panel.makeKeyAndOrderFront(nil)
 
         tuningPopoutPanel = panel
-        NotificationCenter.default.addObserver(
+        if let existingObserver = tuningPopoutCloseObserver {
+            NotificationCenter.default.removeObserver(existingObserver)
+        }
+        tuningPopoutCloseObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
             object: panel,
             queue: .main
         ) { [weak panel] _ in
             Task { @MainActor in
+                if let observer = tuningPopoutCloseObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    tuningPopoutCloseObserver = nil
+                }
                 panel?.contentViewController = nil
                 if tuningPopoutPanel === panel {
                     tuningPopoutPanel = nil

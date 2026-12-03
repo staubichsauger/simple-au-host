@@ -17,6 +17,7 @@ extension MultiTrackAudioHostController {
         let sampleRate: Double
 
         var plugins: [PluginRuntime] = []
+        var cachedWavesTuneStrengthParameterIDs: [UUID: (speed: AudioUnitParameterID, noteTransition: AudioUnitParameterID)] = [:]
         private var wetBufferList: UnsafeMutableAudioBufferListPointer?
         private let realtimeInputRing1 = FloatRingBuffer()
         private let realtimeInputRing2 = FloatRingBuffer()
@@ -332,22 +333,29 @@ extension MultiTrackAudioHostController {
             guard let inputScratch1, let outputScratch1 else { return }
 
             let requestedFrames = UInt32(frames)
-            let receivedFrames1 = realtimeInputRing1.read(into: inputScratch1, count: requestedFrames)
-            var droppedFrames = requestedFrames - receivedFrames1
-            if Int(receivedFrames1) < frames {
-                inputScratch1.advanced(by: Int(receivedFrames1)).update(repeating: 0, count: frames - Int(receivedFrames1))
-            }
-
             if configuration.channelCount == 2, let inputScratch2 {
-                let receivedFrames2 = realtimeInputRing2.read(into: inputScratch2, count: requestedFrames)
-                droppedFrames = max(droppedFrames, requestedFrames - receivedFrames2)
+                // Read a common frame count across both channels so stereo rings
+                // stay phase-aligned even if the output callback runs mid-write.
+                let commonAvailable = min(realtimeInputRing1.availableRead(), realtimeInputRing2.availableRead())
+                let readableFrames = min(requestedFrames, commonAvailable)
+                let receivedFrames1 = readableFrames > 0 ? realtimeInputRing1.read(into: inputScratch1, count: readableFrames) : 0
+                let receivedFrames2 = readableFrames > 0 ? realtimeInputRing2.read(into: inputScratch2, count: readableFrames) : 0
+                let droppedFrames = max(requestedFrames - receivedFrames1, requestedFrames - receivedFrames2)
+                if Int(receivedFrames1) < frames {
+                    inputScratch1.advanced(by: Int(receivedFrames1)).update(repeating: 0, count: frames - Int(receivedFrames1))
+                }
                 if Int(receivedFrames2) < frames {
                     inputScratch2.advanced(by: Int(receivedFrames2)).update(repeating: 0, count: frames - Int(receivedFrames2))
                 }
-            }
-
-            if droppedFrames > 0 {
-                recordDroppedFrames(droppedFrames)
+                if droppedFrames > 0 {
+                    recordDroppedFrames(droppedFrames)
+                }
+            } else {
+                let receivedFrames1 = realtimeInputRing1.read(into: inputScratch1, count: requestedFrames)
+                if Int(receivedFrames1) < frames {
+                    inputScratch1.advanced(by: Int(receivedFrames1)).update(repeating: 0, count: frames - Int(receivedFrames1))
+                    recordDroppedFrames(requestedFrames - receivedFrames1)
+                }
             }
 
             _ = render(

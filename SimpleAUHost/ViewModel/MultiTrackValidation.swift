@@ -108,6 +108,10 @@ enum MultiTrackValidation {
         var channelOwners: [Int: String] = [:]
 
         for track in tracks where track.isEnabled {
+            guard track.outputStartChannel >= 1,
+                  track.outputStartChannel <= Int.max - track.channelCount else {
+                return "\(track.name) has an invalid output channel range."
+            }
             let outputChannels = track.outputStartChannel..<(track.outputStartChannel + track.channelCount)
             for channel in outputChannels {
                 if let existingOwner = channelOwners[channel] {
