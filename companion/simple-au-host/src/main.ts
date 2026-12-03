@@ -129,28 +129,42 @@ function keyMatches(
 }
 
 class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
+	private static readonly requestTimeoutMs = 3000
+	private static readonly pollIntervalMs = 1000
+	private static readonly maximumResponseBytes = 256 * 1024
+
 	config: ModuleConfig = {
 		host: '127.0.0.1',
 		port: 52719,
 	}
 	state: SimpleAUHostState | null = null
 	pollTimer: NodeJS.Timeout | null = null
+	private activeRequests = new Set<http.ClientRequest>()
+	private configGeneration = 0
+	private requestSequence = 0
+	private lastCommittedActionSequence = 0
+	private isPolling = false
+	private isDestroyed = false
+	private lastPublishedVariablesKey: string | null = null
 
 	async init(config: ModuleConfig): Promise<void> {
+		this.isDestroyed = false
 		this.config = config
 		this.updateActions()
 		this.updateFeedbacks()
 		this.updateVariableDefinitions()
-		this.updateVariableValues()
+		this.updateVariableValues(true)
 		this.startPolling()
 	}
 
 	async destroy(): Promise<void> {
+		this.isDestroyed = true
 		this.stopPolling()
 	}
 
 	async configUpdated(config: ModuleConfig): Promise<void> {
 		this.config = config
+		this.lastPublishedVariablesKey = null
 		this.startPolling()
 	}
 
@@ -525,13 +539,13 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 		])
 	}
 
-	private updateVariableValues(): void {
+	private updateVariableValues(force = false): void {
 		const songPosition =
 			this.state?.tune.selectedSongIndex !== null && this.state?.tune.selectedSongIndex !== undefined
 				? String(this.state.tune.selectedSongIndex + 1)
 				: ''
 
-		this.setVariableValues({
+		const values = {
 			session_name: this.state?.sessionName ?? '',
 			status_message: this.state?.statusMessage ?? '',
 			engine_running: this.state?.isRunning ? 'true' : 'false',
@@ -547,26 +561,54 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 			next_song_key_title: this.state?.tune.nextSongKey?.title ?? '',
 			song_position: songPosition,
 			song_count: this.state ? String(this.state.tune.songCount) : '0',
-		})
+		}
+
+		const nextKey = JSON.stringify(values)
+		if (!force && nextKey === this.lastPublishedVariablesKey) {
+			return
+		}
+		this.lastPublishedVariablesKey = nextKey
+		this.setVariableValues(values)
 		this.checkFeedbacks()
 	}
 
 	private startPolling(): void {
 		this.stopPolling()
-		void this.pollState()
-		this.pollTimer = setInterval(() => {
-			void this.pollState()
-		}, 1000)
+		const generation = this.configGeneration
+		void this.runPollLoop(generation)
 	}
 
 	private stopPolling(): void {
+		this.configGeneration += 1
 		if (this.pollTimer) {
-			clearInterval(this.pollTimer)
+			clearTimeout(this.pollTimer)
 			this.pollTimer = null
 		}
+		for (const request of Array.from(this.activeRequests)) {
+			request.destroy(new Error('Request cancelled.'))
+		}
+		this.activeRequests.clear()
 	}
 
-	private async pollState(): Promise<void> {
+	private async runPollLoop(generation: number): Promise<void> {
+		if (this.isDestroyed || generation !== this.configGeneration) {
+			return
+		}
+		await this.pollState(generation)
+		if (this.isDestroyed || generation !== this.configGeneration) {
+			return
+		}
+		this.pollTimer = setTimeout(() => {
+			this.pollTimer = null
+			void this.runPollLoop(generation)
+		}, SimpleAUHostModule.pollIntervalMs)
+	}
+
+	private async pollState(generation = this.configGeneration): Promise<void> {
+		if (this.isPolling || this.isDestroyed || generation !== this.configGeneration) {
+			return
+		}
+
 		if (!this.config.host || !this.config.port) {
 			this.state = null
 			this.updateStatus(InstanceStatus.BadConfig, 'Configure the SimpleAUHost address first.')
@@ -574,37 +616,62 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 			return
 		}
 
+		this.isPolling = true
+		const sequence = ++this.requestSequence
 		try {
 			const response = await this.requestJson<SimpleAUHostState>('/api/v1/state')
+			if (this.isDestroyed || generation !== this.configGeneration) {
+				return
+			}
+			if (sequence < this.lastCommittedActionSequence) {
+				return
+			}
 			this.state = response.body
 			this.updateStatus(InstanceStatus.Ok)
 			this.updateVariableValues()
 		} catch (error) {
+			if (this.isDestroyed || generation !== this.configGeneration) {
+				return
+			}
+			if (sequence < this.lastCommittedActionSequence) {
+				return
+			}
 			this.state = null
 			this.updateStatus(InstanceStatus.Disconnected, this.describeError(error))
 			this.updateVariableValues()
+		} finally {
+			this.isPolling = false
 		}
 	}
 
 	private async postAction(path: string, payload?: Record<string, unknown>): Promise<void> {
+		const generation = this.configGeneration
+		const sequence = ++this.requestSequence
 		try {
 			const response = await this.requestJson<SimpleAUHostCommandResponse>(path, {
 				method: 'POST',
 				body: payload ?? {},
 			})
+			if (this.isDestroyed || generation !== this.configGeneration) {
+				return
+			}
 
 			if (!response.body.ok) {
 				throw new Error(response.body.message || `HTTP ${response.statusCode}`)
 			}
 
+			this.lastCommittedActionSequence = Math.max(this.lastCommittedActionSequence, sequence)
 			this.state = response.body.state
 			this.updateStatus(InstanceStatus.Ok)
 			this.updateVariableValues()
 		} catch (error) {
+			if (this.isDestroyed || generation !== this.configGeneration) {
+				return
+			}
 			const message = this.describeError(error)
 			this.log('error', `SimpleAUHost action failed: ${message}`)
 			this.updateStatus(InstanceStatus.UnknownError, message)
-			await this.pollState()
+			await this.pollState(generation)
 		}
 	}
 
@@ -621,6 +688,31 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 		const method = options?.method ?? 'GET'
 
 		return await new Promise((resolve, reject) => {
+			let settled = false
+			let deadlineTimer: NodeJS.Timeout | null = null
+
+			const cleanup = () => {
+				if (deadlineTimer) {
+					clearTimeout(deadlineTimer)
+					deadlineTimer = null
+				}
+				this.activeRequests.delete(request)
+			}
+
+			const succeed = (value: ModuleHttpResponse<T>) => {
+				if (settled) return
+				settled = true
+				cleanup()
+				resolve(value)
+			}
+
+			const fail = (error: Error) => {
+				if (settled) return
+				settled = true
+				cleanup()
+				reject(error)
+			}
+
 			const request = transport.request(
 				url,
 				{
@@ -634,43 +726,78 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 				},
 				(response) => {
 					const chunks: Buffer[] = []
+					let totalBytes = 0
+					let responseEnded = false
 
 					response.on('data', (chunk: Buffer | string) => {
-						chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+						const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+						totalBytes += buffer.length
+						if (totalBytes > SimpleAUHostModule.maximumResponseBytes) {
+							const overflowError = new Error('SimpleAUHost response exceeded maximum size limit.')
+							request.destroy(overflowError)
+							fail(overflowError)
+							return
+						}
+						chunks.push(buffer)
+					})
+
+					response.on('error', (error) => {
+						fail(error instanceof Error ? error : new Error(String(error)))
+					})
+
+					response.on('aborted', () => {
+						fail(new Error('SimpleAUHost response was aborted before completion.'))
+					})
+
+					response.on('close', () => {
+						if (!responseEnded) {
+							fail(new Error('SimpleAUHost closed the connection before the response completed.'))
+						}
 					})
 
 					response.on('end', () => {
+						responseEnded = true
 						const rawBody = Buffer.concat(chunks).toString('utf8')
 						const statusCode = response.statusCode ?? 0
 
 						if (statusCode < 200 || statusCode >= 300) {
-							reject(new Error(`HTTP ${statusCode}${rawBody ? `: ${rawBody}` : ''}`))
+							fail(new Error(`HTTP ${statusCode}${rawBody ? `: ${rawBody}` : ''}`))
 							return
 						}
 
 						if (!rawBody) {
-							reject(new Error('SimpleAUHost returned an empty response body.'))
+							fail(new Error('SimpleAUHost returned an empty response body.'))
 							return
 						}
 
 						try {
-							resolve({
+							succeed({
 								statusCode,
 								body: JSON.parse(rawBody) as T,
 							})
 						} catch {
-							reject(new Error('SimpleAUHost returned invalid JSON.'))
+							fail(new Error('SimpleAUHost returned invalid JSON.'))
 						}
 					})
 				}
 			)
 
-			request.setTimeout(3000, () => {
-				request.destroy(new Error('Request timed out after 3000ms.'))
+			this.activeRequests.add(request)
+
+			deadlineTimer = setTimeout(() => {
+				const timeoutError = new Error(`Request timed out after ${SimpleAUHostModule.requestTimeoutMs}ms.`)
+				request.destroy(timeoutError)
+				fail(timeoutError)
+			}, SimpleAUHostModule.requestTimeoutMs)
+
+			request.setTimeout(SimpleAUHostModule.requestTimeoutMs, () => {
+				const timeoutError = new Error(`Request timed out after ${SimpleAUHostModule.requestTimeoutMs}ms.`)
+				request.destroy(timeoutError)
+				fail(timeoutError)
 			})
 
 			request.on('error', (error) => {
-				reject(error)
+				fail(error instanceof Error ? error : new Error(String(error)))
 			})
 
 			if (requestBody) {

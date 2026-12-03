@@ -166,6 +166,7 @@ final class CompanionControlServer: @unchecked Sendable {
                 throw AudioHostError("The Companion control port is invalid.")
             }
             let parameters = NWParameters.tcp
+            parameters.allowLocalEndpointReuse = true
             parameters.requiredLocalEndpoint = .hostPort(
                 host: NWEndpoint.Host(CompanionControlDefaults.host),
                 port: listenerPort
@@ -174,17 +175,24 @@ final class CompanionControlServer: @unchecked Sendable {
             let listener = try NWListener(using: parameters)
             self.listener = listener
 
-            let url = CompanionControlDefaults.baseURLString
+            let url = "http://\(CompanionControlDefaults.host):\(port)"
             stateHandler(.starting(url: url))
 
-            listener.stateUpdateHandler = { [weak self] state in
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self else { return }
                 switch state {
                 case .ready:
                     self.stateHandler?(.listening(url: url))
                 case .failed(let error):
+                    if self.listener === listener {
+                        self.listener?.cancel()
+                        self.listener = nil
+                    }
                     self.stateHandler?(.failed(message: error.localizedDescription))
                 case .cancelled:
+                    if self.listener === listener {
+                        self.listener = nil
+                    }
                     self.stateHandler?(.stopped)
                 default:
                     break
@@ -197,7 +205,9 @@ final class CompanionControlServer: @unchecked Sendable {
                     return
                 }
 
-                guard let self, let requestHandler = self.requestHandler else {
+                guard let self,
+                      let requestHandler = self.requestHandler,
+                      self.activeSessions.count < CompanionControlServer.maximumActiveSessions else {
                     connection.cancel()
                     return
                 }
@@ -223,7 +233,11 @@ final class CompanionControlServer: @unchecked Sendable {
         // same state there. `self` is captured strongly so the server survives
         // until teardown completes even if the owner releases it right after.
         queue.async {
+            let sessions = Array(self.activeSessions.values)
             self.activeSessions.removeAll()
+            for session in sessions {
+                session.finish()
+            }
             self.listener?.cancel()
             self.listener = nil
             self.stateHandler?(.stopped)
@@ -234,6 +248,8 @@ final class CompanionControlServer: @unchecked Sendable {
             self.stateHandler = nil
         }
     }
+
+    private static let maximumActiveSessions = 32
 
     private static func isLoopbackConnection(_ connection: NWConnection) -> Bool {
         guard case .hostPort(let host, _) = connection.endpoint else {
@@ -308,7 +324,14 @@ func parseCompanionControlHTTPRequest(
 
         let name = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let value = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if name == "content-length", let existing = headers[name], existing != value {
+            return .malformed("Conflicting Content-Length headers.")
+        }
         headers[name] = value
+    }
+
+    if headers["transfer-encoding"] != nil {
+        return .malformed("Transfer-Encoding is not supported.")
     }
 
     let bodyOffset = headerRange.upperBound
@@ -327,7 +350,7 @@ func parseCompanionControlHTTPRequest(
     }
 
     let totalLength = bodyOffset + contentLength
-    guard totalLength <= maximumHeaderBytes + maximumBodyBytes else {
+    guard totalLength <= maximumHeaderBytes + delimiter.count + maximumBodyBytes else {
         return .tooLarge("Request is too large.")
     }
 
@@ -354,8 +377,10 @@ private final class ConnectionSession: @unchecked Sendable {
     private let requestHandler: CompanionControlServer.RequestHandler
     private let onClose: @Sendable (ConnectionSession) -> Void
     private var buffer = Data()
+    private var hasStartedSending = false
     private var hasClosed = false
     private var timeoutWorkItem: DispatchWorkItem?
+    private var handlerTask: Task<Void, Never>?
 
     init(
         connection: NWConnection,
@@ -370,6 +395,14 @@ private final class ConnectionSession: @unchecked Sendable {
     }
 
     func start() {
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.finish()
+            default:
+                break
+            }
+        }
         connection.start(queue: queue)
         scheduleTimeout()
         receiveNextChunk()
@@ -378,22 +411,14 @@ private final class ConnectionSession: @unchecked Sendable {
     private func receiveNextChunk() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
             guard let self else { return }
-            guard !self.hasClosed else { return }
+            guard !self.hasClosed, !self.hasStartedSending else { return }
 
             if let data, !data.isEmpty {
                 self.buffer.append(data)
             }
 
-            if let error {
-                self.send(
-                    .json(
-                        statusCode: 500,
-                        value: CompanionControlBasicErrorResponse(
-                            ok: false,
-                            message: error.localizedDescription
-                        )
-                    )
-                )
+            if error != nil {
+                self.finish()
                 return
             }
 
@@ -433,11 +458,11 @@ private final class ConnectionSession: @unchecked Sendable {
                     )
                 )
             case .complete(let request):
-                self.cancelTimeout()
                 let requestHandler = self.requestHandler
                 let queue = self.queue
-                Task {
+                self.handlerTask = Task { [weak self] in
                     let response = await requestHandler(request)
+                    guard !Task.isCancelled else { return }
                     queue.async { [weak self] in
                         self?.send(response)
                     }
@@ -447,7 +472,8 @@ private final class ConnectionSession: @unchecked Sendable {
     }
 
     private func send(_ response: CompanionControlHTTPResponse) {
-        guard !hasClosed else { return }
+        guard !hasClosed, !hasStartedSending else { return }
+        hasStartedSending = true
         var headerLines = [
             "HTTP/1.1 \(response.statusCode) \(reasonPhrase(for: response.statusCode))",
             "Content-Length: \(response.body.count)",
@@ -467,10 +493,13 @@ private final class ConnectionSession: @unchecked Sendable {
         })
     }
 
-    private func finish() {
+    func finish() {
         guard !hasClosed else { return }
         hasClosed = true
+        handlerTask?.cancel()
+        handlerTask = nil
         cancelTimeout()
+        connection.stateUpdateHandler = nil
         connection.cancel()
         onClose(self)
     }
@@ -478,6 +507,12 @@ private final class ConnectionSession: @unchecked Sendable {
     private func scheduleTimeout() {
         let timeoutWorkItem = DispatchWorkItem { [weak self] in
             guard let self, !self.hasClosed else { return }
+            self.handlerTask?.cancel()
+            self.handlerTask = nil
+            if self.hasStartedSending {
+                self.finish()
+                return
+            }
             self.send(
                 .json(
                     statusCode: 408,
@@ -487,6 +522,10 @@ private final class ConnectionSession: @unchecked Sendable {
                     )
                 )
             )
+            // Hard-close if the client stalls reading the 408 response.
+            self.queue.asyncAfter(deadline: .now() + .seconds(1)) { [weak self] in
+                self?.finish()
+            }
         }
         self.timeoutWorkItem = timeoutWorkItem
         queue.asyncAfter(deadline: .now() + Self.requestTimeout, execute: timeoutWorkItem)
