@@ -204,10 +204,9 @@ extension MultiTrackAudioHostController {
                     min(realtimeInputRing1.availableWrite(), realtimeInputRing2.availableWrite())
                 )
                 if writableFrames > 0 {
-                    _ = realtimeInputRing1.write(from: source1, count: writableFrames)
-                    peakInputRingOccupancyFrames.storeMax(UInt64(realtimeInputRing1.availableRead()))
-                    _ = realtimeInputRing2.write(from: source2, count: writableFrames)
-                    peakInputRingOccupancyFrames.storeMax(UInt64(realtimeInputRing2.availableRead()))
+                    let result1 = realtimeInputRing1.writeWithOccupancy(from: source1, count: writableFrames)
+                    let result2 = realtimeInputRing2.writeWithOccupancy(from: source2, count: writableFrames)
+                    peakInputRingOccupancyFrames.storeMax(UInt64(max(result1.availableRead, result2.availableRead)))
                 }
                 if writableFrames < frameCount {
                     recordDroppedFrames(frameCount - writableFrames)
@@ -215,10 +214,10 @@ extension MultiTrackAudioHostController {
                 return
             }
 
-            let writtenFrames1 = realtimeInputRing1.write(from: source1, count: frameCount)
-            peakInputRingOccupancyFrames.storeMax(UInt64(realtimeInputRing1.availableRead()))
-            if writtenFrames1 < frameCount {
-                recordDroppedFrames(frameCount - writtenFrames1)
+            let result1 = realtimeInputRing1.writeWithOccupancy(from: source1, count: frameCount)
+            peakInputRingOccupancyFrames.storeMax(UInt64(result1.availableRead))
+            if result1.written < frameCount {
+                recordDroppedFrames(frameCount - result1.written)
             }
         }
 
@@ -258,14 +257,15 @@ extension MultiTrackAudioHostController {
 
             guard let outputScratch1 else { return }
             let frames = UInt32(processingFrames)
-            let writtenFrames1 = bufferedOutputRing1.write(from: outputScratch1, count: frames)
-            peakOutputRingOccupancyFrames.storeMax(UInt64(bufferedOutputRing1.availableRead()))
-            var droppedFrames = frames - writtenFrames1
+            let result1 = bufferedOutputRing1.writeWithOccupancy(from: outputScratch1, count: frames)
+            var peakOccupancy = result1.availableRead
+            var droppedFrames = frames - result1.written
             if configuration.channelCount == 2, let outputScratch2 {
-                let writtenFrames2 = bufferedOutputRing2.write(from: outputScratch2, count: frames)
-                peakOutputRingOccupancyFrames.storeMax(UInt64(bufferedOutputRing2.availableRead()))
-                droppedFrames = max(droppedFrames, frames - writtenFrames2)
+                let result2 = bufferedOutputRing2.writeWithOccupancy(from: outputScratch2, count: frames)
+                peakOccupancy = max(peakOccupancy, result2.availableRead)
+                droppedFrames = max(droppedFrames, frames - result2.written)
             }
+            peakOutputRingOccupancyFrames.storeMax(UInt64(peakOccupancy))
             if droppedFrames > 0 {
                 recordDroppedFrames(droppedFrames)
             }

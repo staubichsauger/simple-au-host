@@ -112,16 +112,17 @@ extension MultiTrackAudioHostController {
             }
 
             var minAvailableAfterWrite = UInt32.max
+            var maxAvailableAfterWrite: UInt32 = 0
             if writableFrames > 0 {
                 for (ringIndex, channelOffset) in inputChannelOffsets.enumerated() {
                     guard let source = captureBufferList[channelOffset].mData?.assumingMemoryBound(to: Float.self) else {
                         continue
                     }
-                    _ = inputRings[ringIndex].write(from: source, count: writableFrames)
-                    let available = inputRings[ringIndex].availableRead()
-                    peakInputRingOccupancyFrames.storeMax(UInt64(available))
-                    minAvailableAfterWrite = min(minAvailableAfterWrite, available)
+                    let result = inputRings[ringIndex].writeWithOccupancy(from: source, count: writableFrames)
+                    maxAvailableAfterWrite = max(maxAvailableAfterWrite, result.availableRead)
+                    minAvailableAfterWrite = min(minAvailableAfterWrite, result.availableRead)
                 }
+                peakInputRingOccupancyFrames.storeMax(UInt64(maxAvailableAfterWrite))
             } else {
                 for ring in inputRings {
                     minAvailableAfterWrite = min(minAvailableAfterWrite, ring.availableRead())

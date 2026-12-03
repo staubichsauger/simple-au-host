@@ -5,25 +5,46 @@
 #include <stdatomic.h>
 #include <os/workgroup.h>
 
+// Separate immutable metadata, consumer-owned `read_index`, and producer-owned
+// `write_index` by 128 bytes (Apple Silicon cache line size) using explicit
+// padding so the struct remains directly importable into Swift while
+// eliminating cross-core false sharing on SPSC ring operations.
 typedef struct SAHFloatRingBuffer {
     float *storage;
     uint32_t capacity;
+    uint8_t _pad0[116];
     _Atomic uint64_t read_index;
+    uint8_t _pad1[120];
     _Atomic uint64_t write_index;
+    uint8_t _pad2[120];
 } SAHFloatRingBuffer;
 typedef struct SAHAtomicCounter {
     _Atomic uint64_t value;
 } SAHAtomicCounter;
 
 // `buffer` must be zero-initialized before its first init call. Init may be
-// called again on an initialized buffer to resize; it frees previous storage.
+// called again on an initialized buffer to resize (while both endpoints are
+// stopped); it allocates new storage before freeing previous storage.
 bool SAHFloatRingBufferInit(SAHFloatRingBuffer *buffer, uint32_t minimumCapacity);
 void SAHFloatRingBufferDeinit(SAHFloatRingBuffer *buffer);
+// Consumer-only or quiesced-only reset of read_index to write_index.
 void SAHFloatRingBufferClear(SAHFloatRingBuffer *buffer);
 uint32_t SAHFloatRingBufferAvailableRead(const SAHFloatRingBuffer *buffer);
 uint32_t SAHFloatRingBufferAvailableWrite(const SAHFloatRingBuffer *buffer);
 uint32_t SAHFloatRingBufferRead(SAHFloatRingBuffer *buffer, float *output, uint32_t count);
 uint32_t SAHFloatRingBufferWrite(SAHFloatRingBuffer *buffer, const float *input, uint32_t count);
+uint32_t SAHFloatRingBufferReadWithOccupancy(
+    SAHFloatRingBuffer *buffer,
+    float *output,
+    uint32_t count,
+    uint32_t *outAvailableRead
+);
+uint32_t SAHFloatRingBufferWriteWithOccupancy(
+    SAHFloatRingBuffer *buffer,
+    const float *input,
+    uint32_t count,
+    uint32_t *outAvailableRead
+);
 void SAHAtomicCounterReset(SAHAtomicCounter *counter);
 uint64_t SAHAtomicCounterLoad(const SAHAtomicCounter *counter);
 void SAHAtomicCounterStore(SAHAtomicCounter *counter, uint64_t value);

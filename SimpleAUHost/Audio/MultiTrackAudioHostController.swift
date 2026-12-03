@@ -1261,13 +1261,15 @@ private extension MultiTrackAudioHostController {
                         )
                     }
 
+                    var groupPeakOccupancy: UInt32 = 0
                     for (index, ring) in group.rings.enumerated() {
-                        let writtenFrames = ring.write(from: group.scratchBuffers[index], count: requestedFrames)
-                        peakStagedOutputRingOccupancyFrames.storeMax(UInt64(ring.availableRead()))
-                        if writtenFrames < requestedFrames {
-                            recordDroppedFrames(requestedFrames - writtenFrames)
+                        let result = ring.writeWithOccupancy(from: group.scratchBuffers[index], count: requestedFrames)
+                        groupPeakOccupancy = max(groupPeakOccupancy, result.availableRead)
+                        if result.written < requestedFrames {
+                            recordDroppedFrames(requestedFrames - result.written)
                         }
                     }
+                    peakStagedOutputRingOccupancyFrames.storeMax(UInt64(groupPeakOccupancy))
                     didWork = true
                 }
 
@@ -1304,19 +1306,21 @@ private extension MultiTrackAudioHostController {
             }
 
             var droppedFrames: UInt32 = 0
+            var groupPeakOccupancy: UInt32 = 0
             for (ringIndex, channelOffset) in group.outputChannelOffsets.enumerated() {
                 guard channelOffset >= 0,
                       channelOffset < outputBuffers.count,
                       let destination = outputBuffers[channelOffset].mData?.assumingMemoryBound(to: Float.self) else {
                     continue
                 }
-                let readFrames = group.rings[ringIndex].read(into: destination, count: requestedFrames)
-                peakStagedOutputRingOccupancyFrames.storeMax(UInt64(group.rings[ringIndex].availableRead()))
-                if readFrames < requestedFrames {
-                    droppedFrames = max(droppedFrames, requestedFrames - readFrames)
-                    destination.advanced(by: Int(readFrames)).update(repeating: 0, count: frameCount - Int(readFrames))
+                let result = group.rings[ringIndex].readWithOccupancy(into: destination, count: requestedFrames)
+                groupPeakOccupancy = max(groupPeakOccupancy, result.availableRead)
+                if result.read < requestedFrames {
+                    droppedFrames = max(droppedFrames, requestedFrames - result.read)
+                    destination.advanced(by: Int(result.read)).update(repeating: 0, count: frameCount - Int(result.read))
                 }
             }
+            peakStagedOutputRingOccupancyFrames.storeMax(UInt64(groupPeakOccupancy))
 
             if droppedFrames > 0 {
                 group.isPrimed = false

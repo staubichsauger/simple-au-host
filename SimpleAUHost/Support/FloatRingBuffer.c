@@ -18,19 +18,26 @@ static uint32_t SAHRoundUpPowerOfTwo(uint32_t value) {
 }
 
 bool SAHFloatRingBufferInit(SAHFloatRingBuffer *buffer, uint32_t minimumCapacity) {
-    if (buffer == NULL) {
+    if (buffer == NULL || minimumCapacity > (1u << 31)) {
         return false;
     }
 
-    SAHFloatRingBufferDeinit(buffer);
-
-    buffer->capacity = SAHRoundUpPowerOfTwo(minimumCapacity);
-    buffer->storage = (float *)calloc(buffer->capacity, sizeof(float));
-    if (buffer->storage == NULL) {
-        buffer->capacity = 0;
+    uint32_t newCapacity = SAHRoundUpPowerOfTwo(minimumCapacity);
+    if (newCapacity == 0) {
         return false;
     }
 
+    float *newStorage = (float *)calloc(newCapacity, sizeof(float));
+    if (newStorage == NULL) {
+        return false;
+    }
+
+    if (buffer->storage != NULL) {
+        free(buffer->storage);
+    }
+
+    buffer->storage = newStorage;
+    buffer->capacity = newCapacity;
     atomic_store_explicit(&buffer->read_index, 0, memory_order_relaxed);
     atomic_store_explicit(&buffer->write_index, 0, memory_order_relaxed);
     return true;
@@ -61,37 +68,59 @@ void SAHFloatRingBufferClear(SAHFloatRingBuffer *buffer) {
 }
 
 uint32_t SAHFloatRingBufferAvailableRead(const SAHFloatRingBuffer *buffer) {
-    if (buffer == NULL || buffer->storage == NULL) {
+    if (buffer == NULL || buffer->storage == NULL || buffer->capacity == 0) {
         return 0;
     }
 
     uint64_t write_index = atomic_load_explicit(&buffer->write_index, memory_order_acquire);
     uint64_t read_index = atomic_load_explicit(&buffer->read_index, memory_order_relaxed);
+    if (write_index <= read_index) {
+        return 0;
+    }
     uint64_t available = write_index - read_index;
-    return available > UINT32_MAX ? UINT32_MAX : (uint32_t)available;
+    if (available > buffer->capacity) {
+        available = buffer->capacity;
+    }
+    return (uint32_t)available;
 }
 
 uint32_t SAHFloatRingBufferAvailableWrite(const SAHFloatRingBuffer *buffer) {
-    if (buffer == NULL || buffer->storage == NULL) {
+    if (buffer == NULL || buffer->storage == NULL || buffer->capacity == 0) {
         return 0;
     }
 
     uint64_t write_index = atomic_load_explicit(&buffer->write_index, memory_order_relaxed);
     uint64_t read_index = atomic_load_explicit(&buffer->read_index, memory_order_acquire);
-    uint64_t available = (uint64_t)buffer->capacity - (write_index - read_index);
+    uint64_t used = write_index >= read_index ? (write_index - read_index) : 0;
+    if (used >= buffer->capacity) {
+        return 0;
+    }
+    uint64_t available = (uint64_t)buffer->capacity - used;
     return available > UINT32_MAX ? UINT32_MAX : (uint32_t)available;
 }
 
-uint32_t SAHFloatRingBufferWrite(SAHFloatRingBuffer *buffer, const float *input, uint32_t count) {
-    if (buffer == NULL || buffer->storage == NULL || input == NULL || count == 0) {
+uint32_t SAHFloatRingBufferWriteWithOccupancy(
+    SAHFloatRingBuffer *buffer,
+    const float *input,
+    uint32_t count,
+    uint32_t *outAvailableRead
+) {
+    if (buffer == NULL || buffer->storage == NULL || buffer->capacity == 0 || input == NULL || count == 0) {
+        if (outAvailableRead != NULL) {
+            *outAvailableRead = SAHFloatRingBufferAvailableRead(buffer);
+        }
         return 0;
     }
 
     uint64_t read_index = atomic_load_explicit(&buffer->read_index, memory_order_acquire);
     uint64_t write_index = atomic_load_explicit(&buffer->write_index, memory_order_relaxed);
-    uint64_t available = (uint64_t)buffer->capacity - (write_index - read_index);
+    uint64_t used = write_index >= read_index ? (write_index - read_index) : 0;
+    uint64_t available = used < buffer->capacity ? ((uint64_t)buffer->capacity - used) : 0;
     uint32_t write_count = count < available ? count : (uint32_t)available;
     if (write_count == 0) {
+        if (outAvailableRead != NULL) {
+            *outAvailableRead = used > buffer->capacity ? buffer->capacity : (uint32_t)used;
+        }
         return 0;
     }
 
@@ -107,20 +136,40 @@ uint32_t SAHFloatRingBufferWrite(SAHFloatRingBuffer *buffer, const float *input,
         memcpy(buffer->storage, input + first_chunk, (write_count - first_chunk) * sizeof(float));
     }
 
-    atomic_store_explicit(&buffer->write_index, write_index + write_count, memory_order_release);
+    uint64_t new_write_index = write_index + write_count;
+    atomic_store_explicit(&buffer->write_index, new_write_index, memory_order_release);
+    if (outAvailableRead != NULL) {
+        uint64_t new_used = new_write_index >= read_index ? (new_write_index - read_index) : 0;
+        *outAvailableRead = new_used > buffer->capacity ? buffer->capacity : (uint32_t)new_used;
+    }
     return write_count;
 }
 
-uint32_t SAHFloatRingBufferRead(SAHFloatRingBuffer *buffer, float *output, uint32_t count) {
-    if (buffer == NULL || buffer->storage == NULL || output == NULL || count == 0) {
+uint32_t SAHFloatRingBufferWrite(SAHFloatRingBuffer *buffer, const float *input, uint32_t count) {
+    return SAHFloatRingBufferWriteWithOccupancy(buffer, input, count, NULL);
+}
+
+uint32_t SAHFloatRingBufferReadWithOccupancy(
+    SAHFloatRingBuffer *buffer,
+    float *output,
+    uint32_t count,
+    uint32_t *outAvailableRead
+) {
+    if (buffer == NULL || buffer->storage == NULL || buffer->capacity == 0 || output == NULL || count == 0) {
+        if (outAvailableRead != NULL) {
+            *outAvailableRead = SAHFloatRingBufferAvailableRead(buffer);
+        }
         return 0;
     }
 
     uint64_t write_index = atomic_load_explicit(&buffer->write_index, memory_order_acquire);
     uint64_t read_index = atomic_load_explicit(&buffer->read_index, memory_order_relaxed);
-    uint64_t available = write_index - read_index;
+    uint64_t available = write_index >= read_index ? (write_index - read_index) : 0;
     uint32_t read_count = count < available ? count : (uint32_t)available;
     if (read_count == 0) {
+        if (outAvailableRead != NULL) {
+            *outAvailableRead = 0;
+        }
         return 0;
     }
 
@@ -136,8 +185,17 @@ uint32_t SAHFloatRingBufferRead(SAHFloatRingBuffer *buffer, float *output, uint3
         memcpy(output + first_chunk, buffer->storage, (read_count - first_chunk) * sizeof(float));
     }
 
-    atomic_store_explicit(&buffer->read_index, read_index + read_count, memory_order_release);
+    uint64_t new_read_index = read_index + read_count;
+    atomic_store_explicit(&buffer->read_index, new_read_index, memory_order_release);
+    if (outAvailableRead != NULL) {
+        uint64_t remaining = write_index >= new_read_index ? (write_index - new_read_index) : 0;
+        *outAvailableRead = remaining > buffer->capacity ? buffer->capacity : (uint32_t)remaining;
+    }
     return read_count;
+}
+
+uint32_t SAHFloatRingBufferRead(SAHFloatRingBuffer *buffer, float *output, uint32_t count) {
+    return SAHFloatRingBufferReadWithOccupancy(buffer, output, count, NULL);
 }
 
 void SAHAtomicCounterReset(SAHAtomicCounter *counter) {

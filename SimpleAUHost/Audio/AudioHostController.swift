@@ -554,8 +554,22 @@ final class FloatRingBuffer: @unchecked Sendable {
     }
 
     @inline(__always)
+    func readWithOccupancy(into output: UnsafeMutablePointer<Float>, count: UInt32) -> (read: UInt32, availableRead: UInt32) {
+        var available: UInt32 = 0
+        let read = SAHFloatRingBufferReadWithOccupancy(pointer, output, count, &available)
+        return (read, available)
+    }
+
+    @inline(__always)
     func write(from input: UnsafePointer<Float>, count: UInt32) -> UInt32 {
         SAHFloatRingBufferWrite(pointer, input, count)
+    }
+
+    @inline(__always)
+    func writeWithOccupancy(from input: UnsafePointer<Float>, count: UInt32) -> (written: UInt32, availableRead: UInt32) {
+        var available: UInt32 = 0
+        let written = SAHFloatRingBufferWriteWithOccupancy(pointer, input, count, &available)
+        return (written, available)
     }
 }
 
