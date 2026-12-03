@@ -1,102 +1,117 @@
-# Getting started
+# Getting Started
 
-This guide takes you from a downloaded release to a working one-track show. For explanations of every control, continue with the [Complete User Guide](user-guide.md).
+This guide takes you from downloading SimpleAUHost to running a safe, working audio show in about five minutes. For a full reference of every feature, continue with the [User Guide](user-guide.md).
 
-## Requirements
+## What you need
 
-- macOS 14 Sonoma or newer
-- One Core Audio interface that exposes all required input and output channels
-- Audio Unit effects installed on the Mac, if the show uses plugins
-- Microphone permission for SimpleAUHost
+- **macOS 14 Sonoma** or newer
+- **One audio interface** that provides all the input and output channels you want to use *(SimpleAUHost uses one shared device for both input and output, with no sample-rate conversion)*
+- **Audio Unit (`.component`) plugins** installed on your Mac, if you want to host effects
+- **Microphone permission** granted to SimpleAUHost
 
-SimpleAUHost uses the same selected interface for input and output. It does not combine separate devices and does not perform sample-rate conversion.
+---
 
-## Download and install
+## 1. Download and install
 
-1. Open the [latest GitHub release](https://github.com/staubichsauger/simple-au-host/releases/latest).
-2. Download `SimpleAUHost-macOS-App-<version>.zip`.
-3. Unzip the download.
-4. Move `SimpleAUHost.app` to Applications.
+1. Open the **[latest GitHub release](https://github.com/staubichsauger/simple-au-host/releases/latest)** and download `SimpleAUHost-macOS-App-<version>.zip`.
+2. Unzip the download and drag **SimpleAUHost.app** into **Applications**.
+3. Open **SimpleAUHost.app**.
 
-The app is not currently signed. Only bypass the macOS warning when you trust the copy you downloaded.
+Because SimpleAUHost is not yet notarized with Apple, macOS will block it the first time you open it. Only bypass this warning if you trust the copy you downloaded.
 
-To allow the app through System Settings:
+**Option A — System Settings:**
 
-1. Try to open SimpleAUHost once.
-2. Open **System Settings > Privacy & Security**.
-3. Scroll to **Security** and choose **Open Anyway** for SimpleAUHost.
-4. Confirm **Open**.
+1. Try opening SimpleAUHost once.
+2. Open **System Settings > Privacy & Security** and scroll to **Security**.
+3. Click **Open Anyway** next to SimpleAUHost, then confirm **Open**.
 
-Alternatively, remove the quarantine attribute in Terminal:
+**Option B — Terminal:**
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/SimpleAUHost.app
 open /Applications/SimpleAUHost.app
 ```
 
-Change the path if the app is not in Applications.
+*(Adjust the path if you placed the app outside `/Applications`.)*
 
-## Grant microphone permission
+---
 
-Allow microphone access when macOS asks. SimpleAUHost needs this permission for audio input even when the physical source is a line input or a virtual device.
+## 2. Allow microphone access
 
-If the prompt was previously denied, open **System Settings > Privacy & Security > Microphone** and enable SimpleAUHost. Restart the app after changing the permission.
+When macOS asks for microphone permission, click **Allow**. SimpleAUHost needs this permission to read *any* audio input—even line inputs, Dante/virtual interfaces, or USB mixers.
 
-## Build a safe first show
+If you accidentally clicked Don't Allow, enable SimpleAUHost under **System Settings > Privacy & Security > Microphone**, then restart the app.
 
-Keep speakers and headphones low while establishing the first route.
+---
 
-1. Open **Setup**.
-2. Select the audio interface.
-3. Choose a conservative hardware buffer such as 128 or 256 frames.
-4. Open **Rack**.
-5. Keep the default track, or add one with the **+** column to the right of the last track (⌘T).
-6. Set its **Mono / Stereo** layout, **In**, **Out**, and **Mode**.
-7. Leave the plugin chain empty for the first signal test.
-8. Make sure the track's power button is lit (enabled).
-9. Check **Show** for routing warnings. In Rack, an invalid route is shown in amber with a warning icon.
-10. Start the engine with the play button in the top-right corner.
-11. Send a low test signal and confirm it reaches only the intended output.
-12. Stop the engine before changing routing or adding plugins.
+## 3. Build and test your first route
 
-Stereo tracks use two consecutive channels. For example, input `3–4` consumes channels 3 and 4.
+> [!WARNING]
+> **Start with low volume.** Live audio routing can produce loud feedback if an output feeds back into an open microphone. Lower your monitors or headphones before starting the engine.
 
-## Add a plugin
+1. Open the **Setup** tab.
+2. Pick your **Interface** and start with a safe **Buffer size** (such as `128` or `256` frames).
+3. Switch to the **Rack** tab.
+4. Use the default track, or click the **+** column on the right (or press `⌘T`) to add a track.
+5. Configure the track strip:
+   - **Mono / Stereo** — Stereo tracks use two consecutive channels (for example, `3–4`).
+   - **In** and **Out** — Pick your input and output channels.
+   - **Mode** — Pick **Realtime** for low-latency live paths, or **Buffered** / **Broadcast/Post** for heavier chains.
+   - **Power button** — Make sure it is lit (enabled).
+6. Leave the plugin chain empty for your first test.
+7. Check for warnings: invalid routes turn amber in **Rack** and are listed in the **Show** tab.
+8. Click the **Play** button in the top-right corner to start the engine.
+9. Send a quiet test signal and confirm you hear it only on the intended output.
+10. Click **Stop** before making routing or plugin changes.
 
-1. Stop the engine.
-2. In **Rack**, choose **+ Insert** on a track.
-3. Click the new insert's name (*Empty*).
-4. Search for and select an installed Audio Unit.
-5. Hover an insert and use its arrow buttons to reorder inserts if needed.
-6. Start the engine.
-7. Select an insert to show its live editor in the right-hand inspector.
+---
 
-The embedded editor represents the running Audio Unit instance, so it becomes available after the engine starts. Use the separate-window button in the inspector header if the plugin needs more room.
+## 4. Add a plugin
 
-## Save the show
+1. Make sure the engine is **stopped**.
+2. On a track in **Rack**, click **+ Insert**.
+3. Click the new slot (*Empty*), type to search your installed Audio Units, and click a plugin (or press `Return` to pick the top match).
+4. Hover over any insert to reorder it with the up/down arrows, pop out its window, or remove it.
+5. Start the engine (**Play**).
+6. Click the insert to open its live editor in the right-hand inspector.
 
-Choose the **Save As** icon in the top bar (⇧⌘S). The default location is:
+> [!TIP]
+> Plugin editors appear once the engine is running, because they attach directly to the live Audio Unit instance. Need more space? Click the separate-window button in the inspector header to pop the editor out.
+
+---
+
+## 5. Save your show
+
+Click **Save As** in the top bar (or press `⇧⌘S`). Shows are saved as `.sahsession` files in:
 
 ```text
 ~/Music/SAH/Sessions
 ```
 
-Show files use the `.sahsession` extension. Once a file has been saved, **Save** (⌘S) updates it. A dot after the show name means there are unsaved changes.
+Once saved, press `⌘S` anytime to update the file. A small dot next to the show name in the top bar reminds you when you have unsaved changes.
 
-## Optional: prepare live tuning
+---
 
-Load Waves Tune Real-Time or [Simple Live Tune](https://github.com/staubichsauger/simple-live-tune/releases) on one or more tracks. Recognized tuner tracks appear automatically in **Perform**, where you can:
+## 6. Optional: Set up live vocal tuning
 
-- enable or bypass tuning globally;
-- choose Fast, Standard, Slow, or Custom strength per track;
-- build an ordered song list, adding and editing songs directly in the list;
-- apply major, minor, or chromatic keys without opening plugin editors.
+Add **Waves Tune Real-Time** or **[Simple Live Tune](https://github.com/staubichsauger/simple-live-tune/releases)** to one or more tracks in **Rack**. SimpleAUHost recognizes them automatically and adds them to the **Perform** tab.
 
-## Before the first real event
+From **Perform**, you can:
 
-- Reopen the saved show and verify the correct interface is resolved.
-- Confirm every enabled track owns unique output channels.
-- Test the full plugin chain at realistic signal level.
-- Watch **Show > Diagnostics** for dropouts.
-- Save after editing the setlist.
-- If volunteers operate the event, configure a startup template and Perform-at-launch behavior as described in the [User Guide](user-guide.md#startup-and-template-workflows).
+- Turn tuning on or off globally (or hit **Panic** for instant Chromatic mode)
+- Pick **Fast**, **Standard**, **Slow**, or **Custom** tuning strength per track
+- Build an ordered setlist with song titles, notes, and keys
+- Step through songs or stage and apply keys live without opening plugin windows
+
+---
+
+## Before going live
+
+Run through this quick check before your first real event:
+
+- [ ] Close and reopen your saved show to verify your audio interface reconnects cleanly.
+- [ ] Confirm every enabled track uses unique output channels (no warnings in **Show**).
+- [ ] Test your full plugin chain at realistic signal levels.
+- [ ] Open **Show > Diagnostics**, enable **Live**, and confirm zero dropouts.
+- [ ] Save your show after finalizing the setlist (`⌘S`).
+- [ ] *(Optional)* If volunteers run the show, set up **Open as template** and **Start in Perform** in **Setup**—see [Startup & Template Workflows](user-guide.md#startup-and-template-workflows).

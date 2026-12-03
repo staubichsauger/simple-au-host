@@ -1,131 +1,125 @@
-# Bitfocus Companion and Stream Deck
+# Bitfocus Companion & Stream Deck
 
-SimpleAUHost includes a dedicated Bitfocus Companion module. It controls the same tune state and setlist shown in the app; it does not talk directly to Audio Units.
+Control SimpleAUHost's live tuning and setlist directly from a Stream Deck using the included **Bitfocus Companion** module. Companion mirrors the exact same state shown in **Perform**—it talks to SimpleAUHost's local API rather than directly to plugins.
 
-## Requirements
+## What you need
 
-- SimpleAUHost running on the same Mac as Companion
-- Bitfocus Companion 4.x with support for importing a module package
-- The version-matched `SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz` release attachment
-- At least one recognized tuner insert for actions to affect live plugins
+- **SimpleAUHost** running on the same Mac as Companion
+- **Bitfocus Companion 4.x** (with module package import)
+- The matching **`SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz`** from the same GitHub release as your app
+- At least one enabled track with a recognized tuner plugin (**Waves Tune Real-Time** or **Simple Live Tune**) for actions to affect live audio
 
-The app and module should use the same release version.
+---
 
-## Install the module
+## 1. Install the module
 
-1. Download `SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz` from the [SimpleAUHost release](https://github.com/staubichsauger/simple-au-host/releases/latest).
-2. Open Companion's **Modules** page.
-3. Choose **Import module package** and select the `.tgz` file. Do not extract it.
-4. Add a connection using the imported SimpleAUHost module.
-5. Set **Host** to `127.0.0.1`.
-6. Set **Port** to `52719`.
-7. Start SimpleAUHost and confirm the connection becomes OK.
+1. Download `SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz` from the **[latest GitHub release](https://github.com/staubichsauger/simple-au-host/releases/latest)**. *(Keep it as a `.tgz` file—do not unzip it.)*
+2. In Companion, open the **Modules** page and click **Import module package**. *(See the [Companion module docs](https://companion.free/user-guide/v4.2/config/modules/) if your version places this control elsewhere.)*
+3. Select the downloaded `.tgz` file.
+4. Add a new **SimpleAUHost** connection with:
+   - **Host:** `127.0.0.1`
+   - **Port:** `52719`
+5. Open SimpleAUHost and check that the connection turns **OK** in Companion.
 
-Companion 4's module manager accepts a `.tgz` through **Import module package**. See the [official Companion module guide](https://companion.free/user-guide/v4.2/config/modules/) if the control has moved in your installed version.
+In SimpleAUHost, **Setup > Companion** should display `http://127.0.0.1:52719` with a green **Listening** status.
 
-In SimpleAUHost, **Setup > Companion Control** should say:
+---
 
-```text
-Listening on http://127.0.0.1:52719
-```
+## 2. Suggested Stream Deck layout
 
-## Recommended button layout
+Here is a clean, six-button operator layout to get started:
 
-A compact operator page can use:
-
-| Button | Press action | Useful display/feedback |
+| Button | Action | Suggested label / feedback |
 | --- | --- | --- |
-| Tune | Toggle Tune On/Off | `tune_enabled` feedback |
-| Previous | Previous Song | previous-song key variable |
-| Current | No action or Apply Staged Key | selected title, active key, and position variables |
-| Next | Next Song | next-song key variable |
-| Panic | Key Panic | fixed red styling |
-| Apply | Apply Staged Key | staged-differs feedback |
+| **Tune** | Toggle Tune On/Off | Highlight with `Tune enabled` feedback |
+| **Prev** | Previous Song | Show `$(simpleauhost:previous_song_key_title)` |
+| **Current** | *(None, or Apply Staged Key)* | Show `$(simpleauhost:selected_song_title)`, `$(simpleauhost:active_key_title)`, and `$(simpleauhost:song_position)/$(simpleauhost:song_count)` |
+| **Next** | Next Song | Show `$(simpleauhost:next_song_key_title)` |
+| **Panic** | Key Panic | Fixed red button for instant Chromatic fallback |
+| **Apply** | Apply Staged Key | Highlight with `Staged key differs from applied key` feedback |
 
-For direct key entry, add buttons that set note letter, accidental, and scale, then a separate Apply button. This prevents an incomplete staged key from becoming live.
+> [!TIP]
+> Want direct key entry on your Stream Deck? Add buttons for **Set Note Letter**, **Set Accidental**, and **Set Scale Mode**, paired with a separate **Apply Staged Key** button. That way you can dial in a key safely before sending it live.
 
-## Actions
+---
 
-| Companion action | Result |
+## 3. Running a show with Stream Deck
+
+1. Load your prepared show in SimpleAUHost and finalize the setlist in **Perform**.
+2. Start the audio engine (**Play**).
+3. Glance at your Stream Deck to confirm the show name, song position, active key, and engine status match.
+4. Step to the first song and use **Next** / **Previous** during the event.
+5. Use **Tune** or **Panic** only when needed.
+
+Companion changes stay in sync with the app—press `⌘S` in SimpleAUHost if you want to save any updated state to the show file.
+
+---
+
+## Reference: Actions, Feedbacks & Variables
+
+### Actions
+
+| Action | What it does |
 | --- | --- |
-| **Set Tune On/Off** | Enables or bypasses all recognized tuner instances. |
-| **Toggle Tune On/Off** | Flips the current tune enabled state. |
-| **Set Staged Key** | Stages a complete root and scale without applying it. |
-| **Set Note Letter** | Changes only the staged note letter. |
-| **Set Accidental** | Changes only the staged accidental when valid for that note. |
-| **Set Scale Mode** | Changes only the staged Chromatic/Major/Minor mode. |
-| **Apply Staged Key** | Applies the staged key. |
-| **Key Panic** | Applies Chromatic immediately. |
-| **Next Song** | Selects the next setlist entry and applies its saved key. |
-| **Previous Song** | Selects the previous entry and applies its saved key. |
+| **Set Tune On/Off** | Enables or bypasses all recognized tuning plugins. |
+| **Toggle Tune On/Off** | Flips the current global tune state. |
+| **Set Staged Key** | Stages a full root + scale without applying it yet. |
+| **Set Note Letter** | Changes only the staged note letter (`C`–`B`). |
+| **Set Accidental** | Changes only the staged accidental (when valid for that note). |
+| **Set Scale Mode** | Changes only the staged scale (`Chromatic`, `Major`, or `Minor`). |
+| **Apply Staged Key** | Sends the staged key live to all active tuners. |
+| **Key Panic** | Immediately switches all active tuners to Chromatic. |
+| **Next Song** | Selects the next song in the setlist and applies its key. *(Does not wrap.)* |
+| **Previous Song** | Selects the previous song in the setlist and applies its key. *(Does not wrap.)* |
 
-Next and Previous do not wrap at the ends of the setlist.
+### Feedbacks
 
-## Feedbacks
+Use feedbacks to style buttons from SimpleAUHost's real state instead of guessing:
 
-The module supplies feedbacks for:
+- **Tune enabled**
+- **Engine running**
+- **Staged key differs from applied key**
+- **Staged note letter** / **Staged accidental** / **Staged scale mode**
+- **Active key**
+- **Previous song key** / **Next song key**
 
-- Tune enabled
-- Engine running
-- Staged key differs from applied key
-- Staged note letter
-- Staged accidental
-- Staged scale mode
-- Active key
-- Previous song key
-- Next song key
+### Variables
 
-Use these to color buttons from actual application state rather than assuming an action succeeded.
-
-## Variables
-
-| Variable | Meaning |
+| Variable | Value |
 | --- | --- |
-| `$(simpleauhost:session_name)` | Current show name, including the unsaved marker |
-| `$(simpleauhost:status_message)` | Latest app status |
-| `$(simpleauhost:engine_running)` | Engine state |
-| `$(simpleauhost:tune_enabled)` | Global tune state |
+| `$(simpleauhost:session_name)` | Current show name (includes the unsaved marker if modified) |
+| `$(simpleauhost:status_message)` | Latest app status message |
+| `$(simpleauhost:engine_running)` | Whether the audio engine is running |
+| `$(simpleauhost:tune_enabled)` | Global tune on/off state |
 | `$(simpleauhost:active_key_title)` | Currently active key |
-| `$(simpleauhost:staged_key_title)` | Prepared key |
 | `$(simpleauhost:applied_key_title)` | Applied key |
+| `$(simpleauhost:staged_key_title)` | Staged (pending) key |
 | `$(simpleauhost:staged_note_letter)` | Staged note letter |
-| `$(simpleauhost:staged_scale_mode)` | Staged scale |
 | `$(simpleauhost:staged_accidental)` | Staged accidental |
-| `$(simpleauhost:selected_song_title)` | Current setlist song |
+| `$(simpleauhost:staged_scale_mode)` | Staged scale mode |
+| `$(simpleauhost:selected_song_title)` | Title of the current setlist song |
 | `$(simpleauhost:previous_song_key_title)` | Previous song's key |
 | `$(simpleauhost:next_song_key_title)` | Next song's key |
-| `$(simpleauhost:song_position)` | One-based current position |
-| `$(simpleauhost:song_count)` | Number of songs |
+| `$(simpleauhost:song_position)` | Current song number (1-based) |
+| `$(simpleauhost:song_count)` | Total songs in the setlist |
 
-## Operating workflow
+---
 
-1. Prepare and save the show in SimpleAUHost.
-2. Build or edit its setlist in Perform.
-3. Start the audio engine.
-4. Confirm Companion displays the correct session, selected song, position, active key, and engine state.
-5. Step to the first song.
-6. Use Next/Previous during the event.
-7. Use Tune or Panic only when needed.
+## Local HTTP API (Advanced)
 
-Companion actions that change tuning or song selection update the in-app state. Save the show in SimpleAUHost if those state changes should be retained.
+Custom scripts and other control surfaces on the same Mac can talk directly to `http://127.0.0.1:52719`.
 
-## Local HTTP API
+### Read endpoints
 
-Advanced control surfaces can use the API directly:
-
-```text
-http://127.0.0.1:52719
-```
-
-Read endpoints:
-
-| Method | Path | Purpose |
+| Method | Path | Returns |
 | --- | --- | --- |
-| `GET` | `/health` | Basic health response |
-| `GET` | `/api/v1/health` | Versioned health response |
-| `GET` | `/api/v1/state` | Full engine, tune, and setlist state |
+| `GET` | `/health` | Basic health check |
+| `GET` | `/api/v1/health` | Versioned health check |
+| `GET` | `/api/v1/state` | Full engine, tuning, and setlist state |
 
-Action endpoints:
+### Action endpoints
+
+All `POST` requests must include `Content-Type: application/json`, even when the body is `{}`.
 
 | Method | Path | JSON body |
 | --- | --- | --- |
@@ -139,26 +133,30 @@ Action endpoints:
 | `POST` | `/api/v1/actions/tune/panic` | `{}` |
 | `POST` | `/api/v1/actions/tune/step-song` | `{"direction":1}` or `{"direction":-1}` |
 
-POST requests require `Content-Type: application/json`, including actions with no options. Accepted roots are `c`, `c#`, `db`, `d`, `d#`, `eb`, `e`, `f`, `f#`, `gb`, `g`, `g#`, `ab`, `a`, `a#`, `bb`, and `b`. Scale modes are `chromatic`, `major`, and `minor`.
+- **Valid roots:** `c`, `c#`, `db`, `d`, `d#`, `eb`, `e`, `f`, `f#`, `gb`, `g`, `g#`, `ab`, `a`, `a#`, `bb`, `b`
+- **Valid scale modes:** `chromatic`, `major`, `minor`
 
-Example:
+**Examples:**
 
 ```bash
+# Read current state
 curl -s http://127.0.0.1:52719/api/v1/state
 
-curl -s \
-  -H 'Content-Type: application/json' \
+# Advance to the next song
+curl -s -H 'Content-Type: application/json' \
   -d '{"direction":1}' \
   http://127.0.0.1:52719/api/v1/actions/tune/step-song
 ```
 
-The server accepts loopback Host headers and is designed for same-machine use. It is not a network authentication boundary and should not be exposed as a public service.
+> [!NOTE]
+> The API binds exclusively to `127.0.0.1` (loopback) for local, same-machine use. Do not expose it to a public network.
 
-## Troubleshooting Companion
+---
 
-- **Connection refused:** Start SimpleAUHost and check Setup for `Listening`.
-- **Port already in use:** Quit the process using port 52719, then reopen SimpleAUHost.
-- **Connection is OK but no plugin changes:** Enable the target track, load a recognized tuner insert, and start the audio engine.
-- **Wrong song/key displayed:** Poll state again, confirm the intended show is loaded, and select a song in Perform.
-- **Imported module is missing:** Confirm you imported the `.tgz` itself and that the module version is supported by your Companion release.
-- **Companion is on another machine:** The app binds to `127.0.0.1`; the supported default workflow is Companion on the same Mac.
+## Quick Troubleshooting
+
+- **Connection refused:** Make sure SimpleAUHost is open and **Setup > Companion** shows **Listening**.
+- **Port 52719 already in use:** Quit whatever process is holding port `52719` (`lsof -nP -iTCP:52719 -sTCP:LISTEN`), then reopen SimpleAUHost.
+- **Connected, but plugins don't change:** Confirm the track is enabled, has Waves Tune Real-Time or Simple Live Tune loaded, and the audio engine is running.
+- **Module doesn't appear after import:** Make sure you imported the `.tgz` archive directly (not an extracted folder) and that your Companion version is 4.x.
+- **Companion is on a different computer:** SimpleAUHost listens only on `127.0.0.1`. Run Companion on the same Mac.

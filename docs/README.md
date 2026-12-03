@@ -1,36 +1,41 @@
-# SimpleAUHost documentation
+# SimpleAUHost Documentation
 
-SimpleAUHost is a macOS Audio Unit host for recurring live events. An audio engineer prepares the routing, plugin chains, latency, tuning, and startup behavior. An operator then runs the event from the setlist and tuning controls.
+Welcome to the SimpleAUHost documentation. Whether you are setting up a live audio rig for the first time or stepping up to run a show, pick the guide that fits what you need.
 
-## Start here
+## Choose your guide
 
-- [Getting started](getting-started.md): install the app, grant permission, and build a safe first show.
-- [Complete user guide](user-guide.md): every app tab, control, and workflow.
-- [Bitfocus Companion and Stream Deck](companion.md): install the supplied module and build a control surface.
-- [Troubleshooting](troubleshooting.md): startup, device, routing, plugin, audio, and Companion problems.
+| If you want to… | Read this |
+| --- | --- |
+| Install the app and test your first audio route | **[Getting Started](getting-started.md)** |
+| Learn every tab, preset type, template workflow, and shortcut | **[User Guide](user-guide.md)** |
+| Control tuning and setlists from a Stream Deck | **[Bitfocus Companion & Stream Deck](companion.md)** |
+| Fix an issue with audio, plugins, tuning, or Companion | **[Troubleshooting](troubleshooting.md)** |
 
-Developers and contributors should use [DEVELOP.md](../DEVELOP.md). The concise feature inventory is in [FEATURES.md](../FEATURES.md).
+Looking for a quick list of capabilities? See [FEATURES.md](../FEATURES.md). Building or contributing to the app? See [DEVELOP.md](../DEVELOP.md).
+
+---
 
 ## The four workspaces
 
-| Workspace | Use it for |
+SimpleAUHost is organized into four tabs across the top bar:
+
+| Tab | What it's for |
 | --- | --- |
-| **Perform** | Run a prepared show, control tuning strength, edit or step through the setlist, and quickly save or load shows. |
-| **Rack** | Create mono/stereo tracks, route channels, choose latency classes, build plugin chains, and open plugin editors. |
-| **Show** | Manage show files, review warnings and status, and monitor engine diagnostics. |
-| **Setup** | Select the audio interface and buffer sizes, configure startup behavior, and check Companion API status. |
+| **Perform** | **Run the show.** Toggle tuning, adjust per-track tuning strength, stage and apply keys, step through the setlist, and switch saved shows. |
+| **Rack** | **Build the audio rig.** Add mono/stereo tracks, route inputs and outputs, pick latency classes, build plugin chains, and open live plugin editors. |
+| **Show** | **Check show health.** Load saved shows, review routing warnings, and monitor live dropout and performance diagnostics. |
+| **Setup** | **Configure hardware and startup.** Pick your audio interface, set buffer sizes, configure launch automation and templates, and check Companion status. |
 
-The engine control remains visible in the top-right corner on every workspace. Most structural controls are intentionally locked while the engine is running.
+The **Play / Stop** button stays pinned in the top-right corner across all four tabs. While the engine is running, structural settings (devices, routing, plugins) are locked to prevent accidental changes—while live controls (tuning, setlist, plugin editors, saving) remain active.
 
-## Suggested roles
+---
 
-The work can be split between two roles:
+## Two-role workflow
 
-- An **audio administrator** selects devices and buffers, builds and tests the rack, prepares tuning inserts, saves a trusted show, and optionally prepares a Companion layout.
-- A **show operator** loads that show or a protected template, updates the setlist and song keys, starts the engine, and operates from Perform or Stream Deck.
+SimpleAUHost works cleanly for one person, or split between two roles:
 
-One person can handle both roles.
+- **Audio engineer (setup):** Picks the interface and buffer sizes, builds and tests the rack, configures tuning plugins, saves a master template, and sets up the Stream Deck layout.
+- **Show operator (live):** Opens the prepared show or template, updates the setlist and song keys, starts the engine, and runs the event from **Perform** or a Stream Deck.
 
-## Important safety note
-
-Live audio routes can create very loud feedback. Before starting a new or changed show, lower the monitoring level, verify every input and output channel, and test one track at a time.
+> [!WARNING]
+> **Protect your ears and speakers.** Live audio routing can cause loud feedback if an output feeds back into an open mic or input. Before starting a new or edited show, turn down your monitoring level, double-check your input and output channels, and test one track at a time.

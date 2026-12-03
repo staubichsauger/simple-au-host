@@ -1,190 +1,176 @@
 # Troubleshooting
 
-Start with the latest status text and warnings on **Show**. When audio is unstable, turn on **Live** in Show's Diagnostics section and reproduce the issue with safe monitoring levels.
+Start by checking **Show > Status** and any amber warnings. If audio is glitching, switch **Show > Diagnostics > Live** on and reproduce the problem at a safe volume.
 
-## The app will not open
+---
 
-SimpleAUHost is not currently signed. If macOS says the developer cannot be verified:
+## Opening & Starting
 
-1. Try opening the app once.
-2. Open **System Settings > Privacy & Security**.
-3. Choose **Open Anyway** for SimpleAUHost.
+### macOS says the app cannot be opened or verified
+SimpleAUHost is not yet notarized with Apple. Only bypass this warning if you trust your download.
 
-Or, for a trusted copy:
+1. Try opening SimpleAUHost once.
+2. Open **System Settings > Privacy & Security**, scroll to **Security**, and click **Open Anyway**.
+
+Or, via Terminal:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/SimpleAUHost.app
 ```
 
-## The engine will not start
+### The audio engine won't start
+When startup fails, SimpleAUHost lists every problem at once. Double-check:
 
-Check all of the following:
+- **Microphone permission** is enabled for SimpleAUHost in **System Settings > Privacy & Security > Microphone**.
+- Your selected **audio interface** is connected and powered on.
+- At least **one track is enabled**.
+- Every enabled track's **input and output channels** exist on the selected interface.
+- No two enabled tracks share the **same output channel**.
+- **Buffered** and **Broadcast/Post** internal buffer sizes are whole multiples of the hardware buffer.
+- All loaded **Audio Units** are installed and support the track's mono/stereo layout.
 
-- SimpleAUHost is enabled in **System Settings > Privacy & Security > Microphone**.
-- The selected interface is connected and available.
-- At least one track is enabled.
-- Every enabled input/output span exists on the selected interface.
-- No two enabled tracks use the same output channel.
-- Buffered/Broadcast sizes are whole multiples of the hardware buffer.
-- Required Audio Units are installed and compatible with the track's mono/stereo layout.
+### "Audio Device Unavailable" when loading a show
+Shows identify interfaces by Core Audio UID. Plug in or power on the original interface, wait a few seconds for macOS to see it, and click **Retry**.
 
-The start-failure dialog lists all detected validation failures, not just the first one.
+To switch to a different interface instead:
 
-## A saved show reports an unavailable audio device
+1. Click **Cancel** on the alert.
+2. Pick the new interface in **Setup**.
+3. Verify every track's input/output channels in **Rack**.
+4. Use **Save As** (`⇧⌘S`) if you want to keep the original show untouched.
 
-Shows identify devices by Core Audio UID. Connect or power on the original interface, wait for macOS to enumerate it, and choose **Retry**.
+---
 
-If the original interface is no longer available:
+## Audio & Routing
 
-1. Cancel the warning.
-2. Select a replacement in Setup.
-3. Review every channel route in Rack.
-4. Save As to preserve the original show if needed.
+### My interface is missing or shows the wrong channel count
+- Click the **Rescan** button next to **Setup > Interface**.
+- Open macOS **Audio MIDI Setup** to verify the interface's channel layout and sample rate.
+- Quit other apps that may be holding or reconfiguring the interface.
+- Reconnect or power-cycle the interface, then rescan again.
 
-## No interface or wrong channel count
-
-- Use the rescan icon next to **Setup > Interface**.
-- Check the interface in **Audio MIDI Setup**.
-- Confirm its current input/output channel configuration and sample rate.
-- Quit other software that may be reconfiguring or exclusively holding the interface.
-- Reconnect or power-cycle the interface, then refresh again.
-
-## No sound
-
-Reduce the problem to a plain route:
+### No sound
+Strip the setup back to a bare route first:
 
 1. Stop the engine.
-2. Enable one track only.
-3. Remove its inserts or set them to **None**.
-4. Confirm the input and output channel.
-5. Start and test at a low level.
+2. Enable **one track only** and set its inserts to **None** (or remove them).
+3. Verify the **In** and **Out** channels match your interface.
+4. Start the engine and test at a low level.
 
-If the plain route works, restore plugins one at a time. Also check plugin bypass, tuner state, interface mixer routing, macOS device levels, cables, and downstream equipment.
+Once clean audio passes, add plugins back one by one. Also check plugin bypass states, interface mixer routing, macOS volume levels, and cables.
 
-## Feedback or unexpectedly loud audio
+### Feedback or unexpectedly loud audio
+**Stop the engine immediately** and turn down your physical outputs. Check for:
 
-Stop the engine immediately and lower the physical output level. Check:
+- Speakers feeding into open microphones
+- Output channels patched back into selected inputs
+- Interface direct monitoring doubled with SimpleAUHost output
+- High makeup gain or output trim inside a plugin
 
-- speakers feeding open microphones;
-- output channels patched back to selected inputs;
-- interface direct monitoring combined with hosted monitoring;
-- duplicated external routing;
-- an unexpectedly high plugin output or makeup gain.
+---
 
-## A plugin is missing
+## Plugins & Presets
 
-- Confirm it is installed as an Audio Unit effect, not only VST/VST3/AAX.
-- Validate or rescan it with the vendor's installer or macOS Audio Unit tools.
+### A plugin doesn't appear in the list
+- Confirm it is installed as a macOS **Audio Unit** (`.component`), not only VST/VST3/AAX.
 - Restart SimpleAUHost after installing or removing plugins.
-- Check architecture compatibility on Apple silicon.
+- On Apple silicon Macs, confirm the plugin supports your architecture (or run validation via your vendor's installer).
 
-## A plugin editor does not appear
+### The plugin editor won't show up
+Embedded editors attach to the live Audio Unit instance, so make sure:
 
-The embedded editor uses the live Audio Unit instance:
+- The **engine is running**;
+- A **non-empty insert** is selected in **Rack**;
+- The right-hand **Inspector** is visible and switched to **Plugin** (dial icon), not Tune Control.
 
-- start the engine;
-- select a non-empty insert;
-- show the Rack inspector panel;
-- select **Plugin** rather than Tuning.
+If a plugin has no custom UI or fails to embed, try its **pop-out editor** button and check the status bar for errors.
 
-Some Audio Units do not provide a custom editor or fail to create one. Try the insert's pop-out editor button and check the app status.
+### A chain preset won't load
+- Stop the engine first (chain presets replace the track's insert chain).
+- Match the track layout: mono chain presets load onto mono tracks; stereo chain presets load onto stereo tracks.
 
-## A chain preset will not load
+### A parameter preset won't load
+- The track must already have the **exact same plugins in the exact same order**. (Load a chain preset first if you need to rebuild the chain.)
+- If a plugin rejects live parameter restoration while running, stop the engine and load the parameter preset again.
 
-The destination layout must match the preset:
+---
 
-- mono chain preset → mono track;
-- stereo chain preset → stereo track.
+## Tuning & Setlist
 
-Stop the engine before loading a chain preset because it replaces the insert chain.
+### Perform says "No tuner plugins loaded" (or shows 0 tuners)
+Only recognized tuners on **enabled** tracks are counted. Confirm:
 
-## A parameter preset will not load
+- **Waves Tune Real-Time** or **Simple Live Tune** is loaded on a track in **Rack**;
+- That track's **power button is on**;
+- The plugin is installed and valid in macOS Audio Units.
 
-Parameter presets require the exact same non-empty plugin identities in the exact same order. Use a chain preset first if you need to recreate the chain, then load the parameter preset.
+*(Other pitch-correction plugins still run normally in Rack, but are not controlled by Perform.)*
 
-If loading while running reports a failed plugin, that Audio Unit rejected live state restoration. Stop the engine and try again.
+### Apply is disabled for a staged key
+**Apply** is only active when the staged key differs from the applied key (shown as **Applied → Staged**). Pick a different note, accidental, or scale first.
 
-## Central tuning controls show zero instances
+If the key updates in the app but the plugin doesn't change, make sure the engine is **running**—offline changes are saved and applied as soon as you press **Play**.
 
-The count includes recognized tuner inserts only on enabled tracks. Confirm:
+### Next / Previous song buttons do nothing
+Setlist stepping does not wrap around:
 
-- Waves Tune Real-Time or Simple Live Tune is selected in an insert;
-- the track is enabled;
-- the plugin appears in the installed Audio Unit inventory.
+- **Previous** is disabled on the first song.
+- **Next** is disabled on the last song.
+- If no song is selected yet, **Next** selects the first song.
 
-Other pitch-correction plugins can run in Rack but are not controlled by the centralized Tune interface.
+---
 
-## A staged key will not apply
+## Performance & Dropouts
 
-Apply is disabled when the staged key already equals the applied key; the key readout then shows a single key instead of **Applied → Staged**. Choose a different key or scale first.
+### Audio clicks, pops, or dropouts
+1. Open **Show > Diagnostics**, switch **Live** on, and click **Reset Counters**.
+2. Run a realistic test and watch **Dropouts**, **Dropped frames**, **Workers**, and **Realtime** render times.
+3. Adjust **one thing at a time**:
+   - Increase the **hardware buffer size** in **Setup**.
+   - Move non-monitoring tracks (like livestream or recording paths) from **Realtime** to **Buffered** or **Broadcast/Post**.
+   - Increase the **Buffered** or **Broadcast/Post** internal buffer size.
+   - Raise **Broadcast preroll** (`2×` or `3×`).
+   - Bypass heavy or look-ahead plugins to find the culprit.
+   - Close other CPU-heavy apps.
 
-If the app changes state but no live plugin changes, start the engine and confirm recognized tuner instances are running. Offline changes are saved and applied when the engine starts.
+> [!WARNING]
+> Don't move live vocal monitoring tracks into **Buffered** or **Broadcast/Post** just to hide CPU overload—those modes intentionally add latency.
 
-## Next or Previous song does nothing
+---
 
-The controls do not wrap:
+## Bitfocus Companion
 
-- Previous is disabled on the first selected song.
-- Next is disabled on the last selected song.
-- If no song is selected, Next selects the first song.
+### Companion won't connect
+1. Check **Setup > Companion** in SimpleAUHost—it should show `http://127.0.0.1:52719` and **Listening**.
+2. Confirm Companion is on the **same Mac**, pointing at host `127.0.0.1` and port `52719`.
+3. Test the endpoint in Terminal:
+   ```bash
+   curl -s http://127.0.0.1:52719/api/v1/health
+   ```
+4. If port `52719` is taken by another app, find it with:
+   ```bash
+   lsof -nP -iTCP:52719 -sTCP:LISTEN
+   ```
+   Quit the conflicting process, then reopen SimpleAUHost.
 
-## Audio dropouts
+---
 
-Use Show diagnostics during a realistic signal load:
+## Saving & Templates
 
-1. Reset dropout stats.
-2. Run the show long enough to reproduce the problem.
-3. Note Dropouts, Dropped Frames, callback size, worker utilization, and realtime peak.
+### Pressing Save opens "Save As" instead of overwriting
+That show was likely opened with **Setup > On Launch > Open as template** enabled. Template mode protects your master file so operators save an event-specific copy instead of overwriting it.
 
-Then try, one change at a time:
+If you *want* to overwrite the source file directly, open it manually with **Open** (`⌘O`) or turn off **Open as template** in **Setup**.
 
-- increase the hardware buffer;
-- move non-monitoring tracks from Realtime to Buffered or Broadcast/Post;
-- increase the relevant internal buffer;
-- increase Broadcast safety preroll;
-- bypass high-cost or look-ahead plugins;
-- reduce enabled tracks or channel count;
-- close other high-load applications.
+---
 
-Avoid placing a path used for live monitoring into Buffered or Broadcast/Post merely to hide overload; those classes intentionally add latency.
+## Reporting a bug
 
-## Companion does not connect
+When opening an issue, include:
 
-Check **Setup > Companion Control**:
-
-- It should listen on `http://127.0.0.1:52719`.
-- Companion should use host `127.0.0.1` and port `52719`.
-- Companion should run on the same Mac.
-
-Test the API:
-
-```bash
-curl -s http://127.0.0.1:52719/api/v1/health
-```
-
-If the port is already occupied:
-
-```bash
-lsof -nP -iTCP:52719 -sTCP:LISTEN
-```
-
-Quit the conflicting process or app, then reopen SimpleAUHost.
-
-## Unsaved changes or unexpected Save As
-
-A dot after the show name in the top bar means there are unsaved changes.
-
-If **Save** opens a file dialog for a show that was loaded at startup, it was probably opened as a protected template. This is intentional: save an event-specific copy, or disable **Open as template** in Setup if overwriting the source should be allowed.
-
-## Collecting useful information for a bug report
-
-Include:
-
-- macOS and SimpleAUHost versions;
-- Mac model/processor;
-- audio interface, driver, sample rate, and hardware buffer;
-- track layouts, latency classes, and internal buffer values;
-- Audio Unit names and versions;
-- exact steps and the latest Show status/warning;
-- a screenshot of Show diagnostics after reproducing the issue;
-- whether the issue still occurs with one empty-plugin track.
+- macOS version, Mac model/chip, and SimpleAUHost version
+- Audio interface, sample rate, and hardware buffer size
+- Track layouts, latency classes, and internal buffer sizes
+- Audio Unit plugin names and versions
+- Exact steps to reproduce, the latest **Show > Status** message/warnings, and a screenshot of **Show > Diagnostics**
+- Whether the problem still happens with one empty track (no plugins)

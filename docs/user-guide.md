@@ -1,368 +1,302 @@
-# Complete user guide
+# User Guide
 
-This guide covers the complete SimpleAUHost app workflow. It is written for both the person who prepares the audio system and the person who runs a show.
+This guide covers every workspace, control, and workflow in SimpleAUHost—from building an audio rack to running a live show with templates and setlists.
+
+## Contents
+
+- [Core concepts](#core-concepts)
+- [Perform (Operator workspace)](#perform)
+- [Rack (Audio rig workspace)](#rack)
+- [Show (Health & diagnostics)](#show)
+- [Setup (Hardware, buffers & automation)](#setup)
+- [Startup & template workflows](#startup-and-template-workflows)
+- [Supported tuning plugins](#supported-tuning-plugins)
+- [Files & backups](#files-and-backups)
+
+---
 
 ## Core concepts
 
 ### Shows
 
-A show is the complete saved working state:
+A **show** (`.sahsession`) saves your complete setup in one file:
 
-- selected audio interface and hardware buffer;
-- buffered and broadcast processing sizes;
-- mono/stereo tracks and enabled state;
-- input and output routing;
-- latency class per track;
-- ordered Audio Unit chains and saved plugin state;
-- tune enabled state, applied/staged key, setlist, song notes, and per-track tune strength.
+- Selected audio interface, hardware buffer size, and internal buffer sizes
+- All tracks (mono/stereo, enabled state, input/output channels, latency class)
+- Every plugin chain and its saved plugin settings
+- Global tune state, applied/staged key, per-track tune strength, and your full setlist (song names, notes, and keys)
 
-Show files use `.sahsession`. Managed shows live in `~/Music/SAH/Sessions`.
+Managed shows live in `~/Music/SAH/Sessions`.
 
 ### Tracks and exclusive outputs
 
-Each enabled track reads one mono channel or two consecutive stereo channels. It writes to one mono output or a consecutive stereo pair.
+Each track reads one mono channel or a consecutive stereo pair (like `3–4`) and writes to one mono output or consecutive stereo pair.
 
-Enabled tracks may share input channels, but they may not share output channels. SimpleAUHost validates exclusive outputs before starting because it does not sum tracks at the final hardware output.
+- **Inputs can be shared:** Multiple tracks can listen to the same input channel.
+- **Outputs must be exclusive:** No two enabled tracks can target the same output channel, because SimpleAUHost routes tracks directly to hardware outputs without summing them.
 
-A new track is given the first output channel(s) no other track uses. If every placement would collide with an enabled track, the new track's output stays empty (**—**) and the track starts switched off, so the rest of the show can still run. Free an output on another track, then pick one in the new track's **Out** menu.
+When you add a new track, SimpleAUHost automatically picks the first unused output channel(s). If all outputs are already taken, the new track starts disabled with an empty output (**—**) so your show keeps working until you free a channel and assign one in its **Out** menu.
 
 ### The top bar
 
-The top bar is always visible:
+The top bar stays visible across every workspace:
 
-- **Left:** the show name, a dot when there are unsaved changes, and icons for **New** (⌘N), **Open** (⌘O), **Save** (⌘S), and **Save As** (⇧⌘S). Hover any icon for its name.
-- **Center:** the Perform, Rack, Show, and Setup workspaces.
-- **Right:** an engine status light (grey stopped, green running, amber after dropouts) with the latest status text, the inspector toggle while Rack is open, and the play/stop button.
+- **Left:** Current show name (with a dot when there are unsaved changes), plus **New** (`⌘N`), **Open** (`⌘O`), **Save** (`⌘S`), and **Save As** (`⇧⌘S`).
+- **Center:** Workspace tabs — **Perform**, **Rack**, **Show**, and **Setup**.
+- **Right:** Engine status dot (grey = stopped, green = running, amber = dropouts detected) with the latest status message, the **Inspector** toggle (when in **Rack**), and the **Play / Stop** button.
 
-### Engine state
+### Engine lock
 
-The top-right play/stop button starts and stops the shared audio engine. Device selection, routing, track structure, insert selection, latency sizes, and similar structural changes are locked while running. Live plugin parameters, tuning controls, setlist selection, and saving remain available.
+While the audio engine is **running**, structural controls are intentionally locked so nothing can break mid-show:
 
-If startup validation fails, the app presents the complete list of problems to correct.
+- **Locked while running:** Device selection, buffer sizes, adding/removing/routing tracks, changing plugins, loading shows, and creating a new show.
+- **Always available:** Live plugin editors, tuning controls, setlist editing and stepping, parameter presets, and saving the show.
+
+If validation fails when you press **Play**, SimpleAUHost shows the full list of issues to fix at once.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘N` | New show *(while stopped)* |
+| `⌘O` | Open show… *(while stopped)* |
+| `⌘S` | Save show |
+| `⇧⌘S` | Save show as… |
+| `⌘T` | Add track *(in Rack, while stopped)* |
+| `⌘↩` | Apply staged key |
+
+---
 
 ## Perform
 
 ![Perform workspace with tuner tracks, saved shows, global key controls, and an editable setlist](images/perform.jpg)
 
-Perform is the normal operator workspace. The left side lists tuner tracks and saved shows; the right side holds the global tune, key, and setlist controls.
+**Perform** is designed for running a live event. The left side lists your tuner tracks and saved shows; the right side puts global tuning, key selection, and your setlist within easy reach.
 
 ### Tuner tracks
 
-A row appears for every track containing a recognized Waves Tune Real-Time or Simple Live Tune insert. A green dot means the track is enabled; a grey dot and dimmed name mean it is switched off.
+Every track that has a recognized **Waves Tune Real-Time** or **Simple Live Tune** insert appears here. A green dot means the track is enabled; a grey dot and dimmed name mean it is switched off.
 
-Each row has these strength choices:
+Choose a tuning strength preset for each track:
 
-| Choice | Behavior |
+| Preset | What it does |
 | --- | --- |
-| **Fast** | Stronger/faster correction using a predefined speed and transition pair. |
-| **Standard** | General-purpose predefined correction. |
-| **Slow** | More gradual predefined correction. |
-| **Custom** | Leaves the tuner's current speed and transition values unchanged. |
+| **Fast** | Tighter, faster pitch correction. |
+| **Standard** | Balanced, general-purpose correction. |
+| **Slow** | Gentler, more natural correction. |
+| **Custom** | Keeps whatever speed and transition values are currently set in the plugin. |
 
-When the engine is running, Fast/Standard/Slow are applied directly to supported tuner instances on that track. When stopped, the choice is saved and applied at the next start. If live parameter values do not match a preset, the app reports Custom.
+When the engine is running, **Fast**, **Standard**, and **Slow** update the plugin immediately. When stopped, your choice is saved and applied the next time you press **Play**. If you tweak speed or transition manually in the plugin editor so it no longer matches a preset, the track displays **Custom**.
 
-### Global tune control
+### Global tune & Key Panic
 
-The header shows how many recognized tuner inserts run on enabled tracks, or a warning when there are none. The power button beside **Tune** bypasses or enables all recognized running tuner instances; it is highlighted while tuning is active. The state is also stored with the show.
-
-Below the header, the large key readout shows the applied key. When a different key is staged, the readout shows both, for example **C Major → D Major**, and **Apply** becomes available.
-
-### Build and edit a setlist
-
-Choose **+** in the Setlist header (or **Add the first song** in an empty setlist). A new row is appended directly in the list:
-
-- its title field is focused, so you can type the name right away (an empty title displays as "Song N");
-- it takes the key currently set on the key controls;
-- its key editor opens inline below the row.
-
-Adding a song does not select it or change the applied key, so the setlist can be extended during a show without affecting live correction.
-
-Each song row supports:
-
-- select and apply with the song number (the current song shows ▶ and an accent bar);
-- edit the title and free-form notes directly in the row;
-- click the key on the right to open or close the inline key editor;
-- on hover, or with a right-click: move up or down, duplicate directly after the source song, and remove.
-
-Editing the key of a song that is not current only changes the stored key. Editing the current song's key stages the new key, so the readout shows the pending change until you choose **Apply**.
-
-Selecting a song immediately copies its saved key to both Staged and Applied. If the engine is running, the key is sent to all recognized tuner instances. The previous/next buttons stop at the beginning and end of the list; they do not wrap.
-
-Song and setlist edits are show changes. Save the show to retain them.
+- **Tune power button:** Enables or bypasses all recognized tuning plugins at once. The header below shows how many active tuners are connected (or a warning if none are loaded on enabled tracks).
+- **Panic button:** Immediately switches all active tuners to **Chromatic** mode (while keeping your previous root note internally). Use **Panic** anytime a wrong key causes unwanted pitch pulling—it stays tuned chromatically rather than bypassing tuning completely.
 
 ### Stage and apply a key
 
-The key controls let you prepare a change without applying it:
+You can queue up the next key without affecting live audio until you are ready:
 
-1. Choose Chromatic, Major, or Minor.
-2. Choose a note letter and a valid flat/natural/sharp spelling.
-3. Confirm the staged key shown to the right of the arrow in the key readout.
-4. Choose **Apply** (⌘↩) to make it active on all supported tuners.
+1. Pick **Chromatic**, **Major**, or **Minor**.
+2. Pick a note letter and accidental (flat, natural, or sharp). *(Unsupported spellings like C♭, E♯, F♭, and B♯ are disabled automatically. In Chromatic mode, the root note is ignored.)*
+3. Check the large key readout—when your staged key differs from the live key, it displays both (for example, **C Major → D Major**).
+4. Click **Apply** (or press `⌘↩`) to push the staged key live to all active tuners.
 
-The store icon next to **Apply** replaces the selected song's key with the staged value. Storing a song key also selects and applies that song.
+Click the **Store** icon next to **Apply** to save the staged key into the currently selected song (this also selects and applies that song).
 
-Chromatic ignores the displayed root operationally. Unsupported spellings such as C-flat, E-sharp, F-flat, and B-sharp are not selectable.
+### Build and run a setlist
 
-### Key Panic
+Click **+** in the **Setlist** header (or **Add the first song** when empty) to append a new song:
 
-**Panic** in the top-right corner of the tune controls immediately changes the active scale to Chromatic while preserving the currently applied root internally. Use it when a wrong diatonic key is causing obviously incorrect correction. It does not bypass tuning.
+- The title field focuses automatically so you can type right away (blank titles show as *Song N*).
+- It inherits the key currently shown in the key controls and opens its inline key editor below the row.
+- Adding a song never changes the live key, so you can safely add or edit songs mid-show.
 
-### Show actions and saved shows
+On each song row, you can:
 
-Show-file actions live in the top bar and work from every workspace:
+- **Click the song number** to select the song and apply its key immediately (the active song shows `▶` and an accent bar).
+- **Edit the title and notes** directly inline.
+- **Click the key on the right** to open or close that song's inline key editor.
+- **Hover or right-click** to move up/down, duplicate right after the song, or remove it.
 
-- **New** (⌘N) resets to a new untitled show.
-- **Open** (⌘O) loads a `.sahsession` from any accessible location.
-- **Save** (⌘S) updates the current file, or opens Save As for a new/template show.
-- **Save As** (⇧⌘S) writes a new show file.
+> [!NOTE]
+> Editing an unselected song's key only updates that song. Editing the *active* song's key stages the change so you can verify it before clicking **Apply**.
 
-The **Shows** list on Perform and Show contains every file in `~/Music/SAH/Sessions`, newest first. Click a row to load that show; the current show is highlighted.
+Use the **Previous** (`‹`) and **Next** (`›`) buttons in the Setlist header to step through songs. Selecting a song immediately applies its key to all running tuners. Stepping stops at the first and last song (it does not wrap).
 
-New, Open, and loading from the list are disabled while the engine is running. Unsaved changes require confirmation before replacement.
+Remember to press `⌘S` to save setlist edits to your show file.
+
+### Loading saved shows
+
+The **Shows** list (in both **Perform** and **Show**) displays every `.sahsession` file in `~/Music/SAH/Sessions`, newest first. Click any show to load it (the engine must be stopped). If you have unsaved changes, SimpleAUHost asks before replacing them.
+
+---
 
 ## Rack
 
 ![Rack workspace with mono tracks, routing, insert chains, and a live embedded plugin editor](images/rack.jpg)
 
-Rack is where the technical show configuration is built.
+**Rack** is where you build and wire your audio setup.
 
 ### Add and configure tracks
 
-Choose the **+** column to the right of the last track strip, or press ⌘T. The new track appears in that position, is selected, and uses the same mono/stereo layout as the last track; its output is assigned as described in [Tracks and exclusive outputs](#tracks-and-exclusive-outputs).
+Click the **+** column to the right of the last track (or press `⌘T`) to add a track. It inherits the previous track's mono/stereo layout and automatically claims the next available output channel(s).
 
-Every track strip provides:
+Each track strip contains:
 
-- editable track name;
-- a power button that enables or disables the track (a disabled strip is dimmed);
-- a **Mono / Stereo** layout switch;
-- **In.** Starting hardware input channel.
-- **Out.** Starting hardware output channel.
-- **Mode.** Realtime, Buffered, or Broadcast/Post, with the calculated latency below it.
-
-Stereo selections consume the displayed start channel and the following channel, shown as for example `3–4`. An invalid route turns amber and shows a warning icon; hover the icon for the reason. Changing layout may cause channel selections to be clamped to valid ranges.
-
-The **…** button on each strip, also available by right-clicking the strip, holds the track actions: copy and paste effects, chain and parameter presets, and **Remove Track**. A new show always retains at least one track.
+- **Track name** — Click to rename.
+- **Power button** — Enable or disable the track (disabled tracks are dimmed).
+- **Mono / Stereo** — Switch channel layout. Stereo tracks use two consecutive channels (e.g., `3–4`). Changing layout clamps channel numbers to valid ranges if needed.
+- **In / Out** — Hardware input and output channels. Invalid or conflicting routes turn amber with a warning icon (hover the icon for details).
+- **Mode** — Choose **Realtime**, **Buffered**, or **Broadcast/Post**. The calculated track latency appears right below.
+- **Track menu (`…` or right-click)** — Copy/paste effects, save/load chain and parameter presets, or **Remove Track**. *(A show always keeps at least one track.)*
 
 ### Build an insert chain
 
-1. Choose **+ Insert** below the track's inserts.
-2. Click the insert's name (an empty insert reads *Empty*).
-3. Type to search the discovered Audio Unit list, then click a plugin or press Return to take the first match. **None** clears the insert.
-4. Repeat to build the chain in signal-flow order.
+1. Stop the engine.
+2. Click **+ Insert** at the bottom of a track.
+3. Click the new *Empty* slot, type to search your installed Audio Units, and click a plugin (or press `Return` to pick the first match). Pick **None** to clear a slot.
+4. Repeat to build your signal chain from top to bottom.
 
-Click an insert to select it; the selected insert has an accent bar and its editor shows in the inspector. Hovering an insert, or right-clicking it, reveals:
+Click an insert to select it and view it in the inspector. Hover or right-click any insert to **move it up/down**, **pop out its editor window**, or **remove it**.
 
-- up/down arrows to change processing order;
-- a button to open a loaded plugin's editor in its own window;
-- remove.
+### Live plugin editors & inspector
 
-Track structure and insert choices can be changed only while stopped.
+With the engine running, click any loaded insert to open its live editor in the right-hand inspector. (While stopped, no live plugin instance exists, so the inspector shows a **Start** button instead.)
 
-### Embedded and pop-out editors
+From the inspector header, you can:
 
-Select a track and insert, start the engine, and leave the inspector in plugin mode to embed the live Audio Unit editor. The editor is unavailable while stopped because no live instance exists; the inspector offers a **Start** button instead. For a track without inserts or an empty insert, it offers **Add Insert** or **Choose Plugin…**.
+- Switch between the **Plugin Editor** (dial icon) and compact **Tune Control** (tuning-fork icon).
+- Pop out either the plugin editor or Tune Control into its own floating window.
 
-The inspector header lets you:
+Use the sidebar button in the top bar to show or hide the inspector. Any parameter tweaks you make in a live editor are automatically captured when you save the show or a preset.
 
-- switch between the plugin editor (dial icon) and compact Tune Control (tuning-fork icon);
-- open the current plugin editor or Tune Control in a separate window.
+### Copy, paste, and presets
 
-The sidebar icon in the top bar shows or hides the inspector.
+SimpleAUHost gives you three ways to reuse track processing (all found in a track's **…** menu):
 
-Plugin parameters changed through the live editor are captured when the show or a preset is saved.
+| Tool | What it saves | Works while running? | Requirements |
+| --- | --- | --- | --- |
+| **Copy / Paste Effects** | Full plugin chain + settings (in memory only) | Copy: Yes · Paste: No | Temporary until you quit the app |
+| **Chain Preset (`.sahchain`)** | Track layout, plugin list & order, and all settings | Save: Yes · Load: No | Destination track must match Mono/Stereo |
+| **Parameter Preset (`.sahparams`)** | Plugin settings only (keeps existing chain) | Save: Yes · Load: Yes | Destination must have the exact same plugins in the exact same order |
 
-### Copy and paste processing
+> [!TIP]
+> Use **Chain Presets** to build a reusable library of vocal or mastering chains. Use **Parameter Presets** to swap settings live on an existing chain. If a plugin rejects live parameter loading, SimpleAUHost reports it in the status bar—stop the engine and load it again.
 
-**Copy Effects** in the track's **…** menu stores the source track's complete insert list and plugin states in memory. **Paste Effects** replaces the destination track's processing with a fresh copy of that list.
-
-Paste is available only while stopped. The copied processing is temporary and exists only in the running app; use a chain preset for reusable storage.
-
-### Chain presets
-
-**Save Chain Preset…** and **Load Chain Preset…** in the track's **…** menu save and load `.sahchain` files in:
-
-```text
-~/Music/SAH/Chain Presets
-```
-
-A chain preset contains the track layout requirement, complete insert order, plugin identities, and saved plugin state. Loading replaces the destination track's entire chain. Mono presets require a mono destination and stereo presets require stereo.
-
-### Parameter presets
-
-**Save Parameter Preset…** and **Load Parameter Preset…** in the track's **…** menu save and load `.sahparams` files in:
-
-```text
-~/Music/SAH/Parameter Presets
-```
-
-A parameter preset stores plugin state without replacing the chain. The destination must have the exact same non-empty plugins in the exact same order. This makes parameter presets suitable for alternate settings of one established chain.
-
-Parameter state can be saved and loaded while running. The app reports plugins that reject live state restoration.
-
-### Tuning inspector
-
-Switch the Rack inspector to Tune Control for the same global tune and editable setlist controls used in Perform. The separate-window button opens Tune Control in a floating utility window, useful when adjusting plugins and tuning side by side.
+---
 
 ## Show
 
 ![Show workspace with session management, status, warnings, and live diagnostics](images/show.jpg)
 
-Show combines the saved-show list with a technical health view.
+**Show** pairs your saved-shows list with a live health dashboard.
 
-### Saved shows
+- **Shows (left):** Same managed show list as Perform—click any show while stopped to load it.
+- **Status:** Shows whether the engine is running, the latest status or error message, and how many tracks are enabled.
+- **Warnings:** Lists every active configuration warning (such as invalid channels or overlapping outputs). Fix all warnings before a live event—even on disabled tracks you might turn on later.
+- **Diagnostics:** Turn on **Live** to monitor real-time engine health while running, and click the reset icon to clear dropout counters.
 
-The left column lists all managed shows, newest first. See [Show actions and saved shows](#show-actions-and-saved-shows) for their behavior.
-
-### Status
-
-The Status section shows whether the engine is running, the latest status message (including live errors such as a plugin rejecting a preset), and how many tracks are enabled out of the total.
-
-### Warnings
-
-Below the status, Show lists current session warnings, including invalid input/output spans and overlapping output ownership. Treat warnings as blockers for a reliable show even when they concern a currently disabled path that may later be enabled.
-
-### Diagnostics
-
-Turn on **Live** in the Diagnostics header to publish and display live telemetry:
-
-| Metric | Meaning |
+| Metric | What it tells you |
 | --- | --- |
-| **Dropouts** | Engine underrun/overrun events detected by the host. |
-| **Dropped Frames** | Frames lost during those events. |
-| **Callbacks** | Observed input/output hardware callback frame sizes. |
-| **Ring** | Peak input/output ring-buffer occupancy. |
-| **Workers** | Background worker shard count, render time, utilization, and wakeups. |
-| **Realtime** | Realtime track count and render average/peak. |
-| **Buffered** | Buffered track/shard load and timing. |
-| **Broadcast** | Broadcast/Post track/shard load and timing. |
+| **Dropouts** | Underrun or overrun events detected by the audio engine. |
+| **Dropped frames** | Total audio frames lost during those dropouts. |
+| **Callbacks** | Observed hardware input/output callback frame sizes. |
+| **Ring** | Peak ring-buffer fill level between threads. |
+| **Workers** | Background worker count, render time, utilization, and wakeups. |
+| **Realtime** | Active realtime tracks and average/peak render time. |
+| **Buffered** | Buffered track load and timing. |
+| **Broadcast** | Broadcast/Post track load and timing. |
 
-The reset icon next to **Live** clears accumulated dropout and dropped-frame counters.
+> [!NOTE]
+> Live telemetry only runs while the **Show** tab is open, **Live** is switched on, and the engine is running—so it adds zero overhead while you are in **Perform**.
 
-Diagnostics publishing is active only while Show is selected, diagnostics are visible, and the engine is running. This avoids unnecessary UI telemetry work during normal Perform operation.
+---
 
 ## Setup
 
 ![Setup workspace with the shared interface, hardware and internal buffers, startup settings, and Companion status](images/latency-setup.jpg)
 
-### I/O setup
+### Audio interface & hardware buffer
 
-All tracks share one **Interface**. The picker shows the interface sample rate. Use the rescan icon next to it after connecting, disconnecting, or reconfiguring hardware.
+All tracks share one **Interface** (displayed with its sample rate). Click the refresh icon next to the menu if you plug in, unplug, or reconfigure hardware.
 
-Choose a supported **Buffer size** from the menu, or type a custom frame count within the displayed allowed range and press Return. Smaller buffers reduce latency but leave less processing time; larger buffers increase stability and latency.
+Pick a **Buffer size** from the menu, or type a custom frame count within the supported range and press `Return`. Smaller buffers give lower latency; larger buffers give more stability. Stop the engine to change device or buffer settings.
 
-Device and buffer changes require the engine to be stopped.
+### Latency classes & internal buffers
 
-### Latency classes and internal buffers
+SimpleAUHost lets low-latency live tracks and heavy broadcast tracks coexist on the same hardware buffer:
 
-Each track uses one execution strategy:
-
-| Class | Processing behavior | Typical use |
+| Class | How it runs | Best for |
 | --- | --- | --- |
-| **Realtime** | Runs on the hardware callback cadence. | Live pitch correction, monitoring, latency-sensitive effects. |
-| **Buffered** | Runs on a background worker in larger blocks. | Heavier effects where some added latency is acceptable. |
-| **Broadcast/Post** | Uses a larger worker block plus configurable safety preroll. | Stream, record, mastering, or post paths that favor resilience over immediacy. |
+| **Realtime** | Directly on the hardware audio callback | Live vocal tuning, stage monitoring, latency-critical paths |
+| **Buffered** | Background worker in larger blocks | Heavier inserts where a little extra latency is fine |
+| **Broadcast/Post** | Background worker in large blocks + safety preroll | Livestream, recording, or mastering chains where zero dropouts matter most |
 
-Realtime block size always equals the hardware buffer. Buffered and Broadcast/Post sizes must be whole multiples of the hardware buffer. Their values must also be at least one hardware buffer. Type a value and press Return to apply it; a confirm button appears next to a field while its typed value differs from the applied one.
+- **Realtime** always matches the hardware buffer size.
+- **Buffered** and **Broadcast/Post** internal sizes must be whole multiples of the hardware buffer (at least 1×). Type a number and press `Return` (or click the confirm button that appears when edited).
+- **Broadcast preroll** (`1×`, `2×`, or `3×` of the Broadcast block) trades extra latency for extra dropout protection.
 
-**Broadcast preroll** chooses 1x, 2x, or 3x of the Broadcast/Post internal block. More preroll adds safety and latency.
+**Good starting points:**
 
-The latency readout in Rack includes the selected buffering strategy and reported plugin latency. Always validate timing in the real signal path; plugin look-ahead can add latency beyond the host buffers.
+- **Hardware buffer:** `32–64` frames for live monitoring, or `96–192` frames if you want extra headroom.
+- **Buffered:** `2×` to `4×` the hardware buffer.
+- **Broadcast/Post:** `4×` to `16×` the hardware buffer.
+- **Broadcast preroll:** Start at `1×` and raise only if needed.
 
-### Choosing buffer values
+Always test your actual plugins during a rehearsal with **Show > Diagnostics** open. Remember that plugins with internal look-ahead add latency on top of host buffers.
 
-A practical starting point is:
+### Companion status
 
-- Hardware: 32 to 64 frames for live monitoring, or 96 to 192 when stability matters more.
-- Buffered: 2x to 4x the hardware buffer.
-- Broadcast: 4x to 16x the hardware buffer.
-- broadcast preroll: 1x, increasing only if that path needs more protection.
+**Setup > Companion** shows the local control API endpoint (`http://127.0.0.1:52719`) and its status (**Listening** when ready). See the [Companion & Stream Deck guide](companion.md) for setup instructions.
 
-These are starting points, not guarantees. Plugin cost, channel count, interface drivers, and the Mac determine stable values. Use Show diagnostics during a realistic rehearsal.
+---
 
 ## Startup and template workflows
 
-Setup can automate recurring events.
+Under **Setup > On Launch**, you can automate how SimpleAUHost opens for recurring events:
 
-### Start with a new show
+- **Open a show → Off:** Always start with a blank untitled show.
+- **Open a show → Last Saved:** Automatically reopen the most recently saved show. *(If that file was moved or deleted, its name appears in amber with a warning icon.)*
+- **Open a show → Specific:** Click **Choose…** to pick a fixed `.sahsession` file (click **×** to clear it).
+- **Open as template** *(with Specific selected)*: Loads the chosen show *without* linking it as the save target. When the operator presses **Save**, SimpleAUHost opens **Save As** so the master file can never be overwritten by accident.
+- **Start in Perform:** Opens straight into the **Perform** tab.
+- **Engine: Start automatically:** Starts the audio engine automatically right after loading the startup show. *(Standard device, permission, and routing checks still run—always rehearse unattended startup first.)*
 
-In **On Launch**, leave **Open a show** off. The app starts with an untitled show.
+### Recommended weekly / volunteer workflow
 
-### Open the last saved show
+1. **Engineer:** Build, test, and save `Venue Template.sahsession`.
+2. **Engineer:** In **Setup > On Launch**, select **Specific** → `Venue Template.sahsession`, check **Open as template**, and check **Start in Perform** (and **Start automatically** if desired).
+3. **Operator:** Launch SimpleAUHost—the rig loads ready to go in **Perform**.
+4. **Operator:** Enter the week's setlist and song keys, then press `⌘S` to save an event copy (for example, `Sunday 2026-08-02.sahsession`). The master template stays untouched.
 
-1. Enable **Open a show**.
-2. Choose **Last Saved**.
+### Unsaved changes & missing devices
 
-The most recently saved show path is remembered. If that file moves or is deleted, Setup shows its name in amber with a warning icon.
+- SimpleAUHost always prompts before discarding unsaved changes when loading a show, creating a new show, or closing/quitting the app.
+- Saving while running automatically captures current live plugin states first.
+- If a saved show references an audio interface that isn't connected, SimpleAUHost alerts you and offers **Retry** once you plug it back in.
 
-### Open a specific show
+---
 
-1. Enable **Open a show**.
-2. Choose **Specific**.
-3. Choose **Choose…** and select a `.sahsession`.
+## Supported tuning plugins
 
-Use the **×** button next to it to clear the saved path.
+SimpleAUHost can host any macOS Audio Unit effect in **Rack**, and provides direct centralized tuning controls in **Perform** (and via Companion) for two plugins:
 
-### Protect a prepared show as a template
+- **[Waves Tune Real-Time](https://www.waves.com/plugins/waves-tune-real-time)** *(commercial Audio Unit, installed and licensed separately)*
+- **[Simple Live Tune](https://github.com/staubichsauger/simple-live-tune/releases)** *(free Audio Unit — copy `Simple Live Tune.component` to `~/Library/Audio/Plug-Ins/Components/`)*
 
-Enable **Open as template** for a specific startup show. At launch, its complete configuration loads, but it has no current save target. Therefore **Save** opens Save As and cannot overwrite the source template accidentally.
+For both plugins, SimpleAUHost directly controls **Bypass**, **Scale Root**, **Scale Type**, **Retune / Tune Speed**, and **Note Transition**—no plugin scenes or snapshot hacks required.
 
-A good recurring-event workflow is:
+*Waves and Waves Tune Real-Time are trademarks of Waves Audio Ltd. SimpleAUHost is an independent project and is not affiliated with, sponsored by, or endorsed by Waves Audio Ltd.*
 
-1. The administrator maintains `Venue Template.sahsession`.
-2. The operator launches into that template.
-3. The operator updates the event setlist.
-4. The operator saves a dated copy such as `Sunday 2026-08-02.sahsession`.
+---
 
-### Open Perform and start automatically
+## Files and backups
 
-- **Start in Perform** skips directly to the operator workspace.
-- **Engine: Start automatically** attempts to start after the startup show has loaded.
-
-Automatic start still performs normal permission, device, routing, buffer, and plugin validation. For unattended operation, thoroughly rehearse the exact saved show and hardware state first.
-
-## Saving, loading, and unsaved changes
-
-A dot next to the show name in the top bar means the in-memory show differs from the saved file.
-
-- Loading another show or creating a new one asks before discarding unsaved work.
-- Closing the main window or quitting asks whether to save or discard unsaved work.
-- Saving while running captures current live plugin states first.
-- Loading, New Show, structural edits, and most setup changes require the engine to be stopped.
-
-If a loaded show references an unavailable audio-device UID, SimpleAUHost reports the missing interface and offers Retry after the device is connected.
-
-## Supported centralized tuning plugins
-
-### Waves Tune Real-Time
-
-Waves Tune Real-Time is a separately installed and licensed commercial Audio Unit. SimpleAUHost recognizes it and controls:
-
-- bypass;
-- Scale Root;
-- Scale Type;
-- Tune Speed;
-- Note Transition.
-
-The centralized controls modify parameters directly; they do not depend on plugin scenes or snapshots.
-
-### Simple Live Tune
-
-Equivalent bypass, key, scale, retune-speed, and note-transition mapping exists for [Simple Live Tune](https://github.com/staubichsauger/simple-live-tune), a free pitch-correction plugin. Download it from its [GitHub releases](https://github.com/staubichsauger/simple-live-tune/releases) and copy `Simple Live Tune.component` to `~/Library/Audio/Plug-Ins/Components/`.
-
-Other Audio Units can be hosted normally in Rack but do not appear as centralized tuning instances.
-
-Waves and Waves Tune Real-Time are trademarks of Waves Audio Ltd. SimpleAUHost is independent and is not affiliated with, sponsored by, or endorsed by Waves Audio Ltd.
-
-## File locations and extensions
-
-| Content | Default folder | Extension |
+| Type | Folder | Extension |
 | --- | --- | --- |
-| Shows | `~/Music/SAH/Sessions` | `.sahsession` |
-| Chain presets | `~/Music/SAH/Chain Presets` | `.sahchain` |
-| Parameter presets | `~/Music/SAH/Parameter Presets` | `.sahparams` |
+| **Shows** | `~/Music/SAH/Sessions` | `.sahsession` |
+| **Chain presets** | `~/Music/SAH/Chain Presets` | `.sahchain` |
+| **Parameter presets** | `~/Music/SAH/Parameter Presets` | `.sahparams` |
 
-The files are human-readable, versioned JSON, but normal editing should be done in the app. Back up the entire `~/Music/SAH` folder to preserve shows and presets.
-
-## Companion
-
-The local API starts with the app and listens at `http://127.0.0.1:52719`. It is intended for Companion running on the same Mac. See [Bitfocus Companion and Stream Deck](companion.md) for module installation, actions, feedbacks, variables, and API details.
+All files are versioned, human-readable JSON (edit them in the app rather than by hand). To back up everything, copy the entire `~/Music/SAH` folder.

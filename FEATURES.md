@@ -1,79 +1,55 @@
 # Features
 
-This is the concise feature inventory for SimpleAUHost. See the [complete user guide](docs/user-guide.md) for behavior and workflows.
+A concise feature inventory for SimpleAUHost. For step-by-step workflows, see the [User Guide](docs/user-guide.md).
 
-## App mode
+## Multi-track audio rack
 
-### Multi-track mode
+- Multiple independent mono or stereo tracks
+- Per-track hardware input and output routing (exclusive outputs, shared inputs allowed)
+- Ordered Audio Unit insert chains per track
+- Live embedded and pop-out plugin editors
+- Per-track latency classes:
+  - **Realtime** — runs directly on the hardware audio callback
+  - **Buffered** — runs on a background worker in larger internal blocks
+  - **Broadcast/Post** — runs on a background worker with large blocks and configurable safety preroll (`1×`–`3×`)
+- Live diagnostics for dropouts, dropped frames, callbacks, ring buffers, and worker/realtime timing
 
-Multi-track mode provides the live rack workflow:
+## Audio engine
 
-- multiple mono or stereo tracks
-- per-track input and output routing
-- per-track insert chains
-- per-track latency class selection
-- exclusive output-channel routing through one shared hardware I/O device
-- embedded plugin editor support
-- diagnostics for dropouts, callback timing, ring usage, and worker utilization
+- Direct Core Audio device hosting via AUHAL (one shared I/O device)
+- Automatic discovery of installed macOS Audio Unit effects
+- Hardware buffer size selection (preset or custom) within the device's supported range
+- Lock-free C ring buffers and worker-thread processing for non-realtime tracks
 
-## Audio routing and processing
+## Shows, presets & startup automation
 
-- Core Audio device hosting through AUHAL
-- Audio Unit effect discovery from the installed system/plugin inventory
-- hardware buffer size selection within the shared device-supported range
-- per-track execution modes:
-  - `realtime`
-  - `buffered`
-  - `broadcast`
-- worker-thread processing for non-realtime paths
+All managed files are stored under `~/Music/SAH`:
 
-## Sessions and presets
+- **Shows (`.sahsession`):** `~/Music/SAH/Sessions`
+- **Chain presets (`.sahchain`):** `~/Music/SAH/Chain Presets`
+- **Parameter presets (`.sahparams`):** `~/Music/SAH/Parameter Presets`
 
-Managed files are stored under `~/Music/SAH`:
+Workflow support:
 
-- `Sessions`
-- `Chain Presets`
-- `Parameter Presets`
+- Save, Save As, and one-click loading from the managed Shows list
+- Copy and paste full track effect chains in memory
+- Reusable full-chain presets and live-loadable parameter-only presets
+- Unsaved-change tracking and close/quit protection
+- Startup automation: open last saved or a specific show, protect a startup show as a template, launch directly into **Perform**, and auto-start the engine
 
-Current workflow support:
+## Live tuning & Bitfocus Companion
 
-- save multi-track sessions
-- save multi-track sessions as new files
-- load managed sessions from the app-owned sessions folder
-- detect unsaved changes
-- prompt before discarding or closing unsaved multi-track work
-- save and load full track chain presets
-- save and load parameter-only presets for compatible chains
+- Centralized **Perform** workspace for live tuning without opening plugin windows
+- Direct parameter-level integration with **Waves Tune Real-Time** and **Simple Live Tune**
+- Global tune on/off, **Key Panic** (instant Chromatic fallback), and per-track strength presets (**Fast**, **Standard**, **Slow**, **Custom**)
+- Ordered show setlist with song titles, notes, keys, direct selection, and next/previous stepping
+- Staged key editing with one-click **Apply** (`⌘↩`)
+- Local HTTP control API on `http://127.0.0.1:52719`
+- Dedicated Bitfocus Companion module (`companion/simple-au-host/`) with actions, feedbacks, and variables — see [docs/companion.md](docs/companion.md)
 
-## Tune and Companion control
+## Requirements & constraints
 
-Multi-track mode includes centralized tuning controls and a local API for Bitfocus Companion running on the same Mac.
-
-- local HTTP API on `127.0.0.1:52719`
-- connection/status feedback in the app
-- ordered show setlist with song titles, notes, and keys
-- direct song selection and next/previous stepping
-- per-track Fast, Standard, Slow, and Custom tune strength
-- direct integration with Waves Tune Real-Time
-- development integration with Simple Live Tune
-- Tune staged key editing
-- apply staged key
-- panic action
-- next/previous song stepping
-- enable/disable control state
-- Companion actions, feedbacks, and variables
-
-The Companion module lives in `companion/simple-au-host/`. Installation and use are covered in [docs/companion.md](docs/companion.md).
-
-## Operational constraints
-
-- macOS only
-- microphone permission required before starting audio
-- input and output channels must come from the same selected hardware I/O device
-- no built-in sample-rate conversion path
-
-## Project state
-
-- `SimpleAUHostTests` covers session storage and compatibility, routing validation, tuner mapping, and Companion request parsing
-- SwiftLint is configured in `.swiftlint.yml`
-- validation includes lint, a debug build, and unit tests
+- macOS 14 Sonoma or newer
+- Microphone permission required before starting audio
+- Input and output channels must come from the same selected Core Audio device
+- No built-in sample-rate conversion
