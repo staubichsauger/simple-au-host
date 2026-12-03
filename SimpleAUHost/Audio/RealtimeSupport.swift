@@ -25,11 +25,13 @@ private func sysctlInt(named name: String) -> Int? {
 }
 
 func bestEffortSetCurrentThreadAffinity(tag: Int32) {
+    let thread = mach_thread_self()
+    defer { mach_port_deallocate(mach_task_self_, thread) }
     var policy = thread_affinity_policy_data_t(affinity_tag: tag)
     withUnsafeMutablePointer(to: &policy) { pointer in
         pointer.withMemoryRebound(to: integer_t.self, capacity: 1) { rebounded in
             _ = thread_policy_set(
-                mach_thread_self(),
+                thread,
                 thread_policy_flavor_t(THREAD_AFFINITY_POLICY),
                 rebounded,
                 1

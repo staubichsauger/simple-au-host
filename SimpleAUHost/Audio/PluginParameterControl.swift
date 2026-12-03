@@ -107,6 +107,20 @@ extension MultiTrackAudioHostController.TrackRuntime.PluginRuntime: PluginParame
             "Failed to read Audio Unit parameter info"
         )
 
+        if parameterInfo.flags.contains(.flag_HasCFNameString),
+           let cfNameUnmanaged = parameterInfo.cfNameString {
+            let cfName: CFString
+            if parameterInfo.flags.contains(.flag_CFNameRelease) {
+                cfName = cfNameUnmanaged.takeRetainedValue()
+            } else {
+                cfName = cfNameUnmanaged.takeUnretainedValue()
+            }
+            let name = cfName as String
+            if !name.isEmpty {
+                return name
+            }
+        }
+
         return withUnsafePointer(to: parameterInfo.name) { pointer in
             pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: parameterInfo.name)) { namePointer in
                 String(cString: namePointer)
@@ -145,14 +159,16 @@ extension MultiTrackAudioHostController.TrackRuntime.PluginRuntime: PluginParame
             outValue: 0
         )
         var propertySize = UInt32(MemoryLayout<AudioUnitParameterValueFromString>.size)
-        let status = AudioUnitGetProperty(
-            unit,
-            kAudioUnitProperty_ParameterValueFromString,
-            kAudioUnitScope_Global,
-            0,
-            &request,
-            &propertySize
-        )
+        let status = withExtendedLifetime(cfString) {
+            AudioUnitGetProperty(
+                unit,
+                kAudioUnitProperty_ParameterValueFromString,
+                kAudioUnitScope_Global,
+                0,
+                &request,
+                &propertySize
+            )
+        }
 
         guard status == noErr else { return nil }
         return request.outValue

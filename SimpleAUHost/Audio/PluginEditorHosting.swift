@@ -218,8 +218,21 @@ private enum PluginEditorFactory {
             "Failed to load the plugin Cocoa editor"
         )
 
-        let bundleURLPointer = rawBuffer.assumingMemoryBound(to: Optional<CFURL>.self)
-        guard let bundleURL = bundleURLPointer.pointee as URL?,
+        let bundleURLPointer = rawBuffer.assumingMemoryBound(to: Optional<Unmanaged<CFURL>>.self)
+        let retainedBundleURL = bundleURLPointer.pointee?.takeRetainedValue()
+        let classPointerOffset = MemoryLayout<UnsafeRawPointer?>.size
+        let classCount = max(0, (Int(propertySize) - classPointerOffset) / MemoryLayout<Unmanaged<CFString>?>.size)
+        let classNamesPointer = rawBuffer.advanced(by: classPointerOffset).assumingMemoryBound(to: Optional<Unmanaged<CFString>>.self)
+        // Consume all +1 retained CFString class names up front so none leak on early return or throw.
+        var classNames: [String] = []
+        classNames.reserveCapacity(classCount)
+        for index in 0..<classCount {
+            if let cfClassName = classNamesPointer.advanced(by: index).pointee?.takeRetainedValue() {
+                classNames.append(cfClassName as String)
+            }
+        }
+
+        guard let bundleURL = retainedBundleURL as URL?,
               let bundle = Bundle(url: bundleURL) else {
             throw AudioHostError("The plugin Cocoa editor bundle could not be loaded.")
         }
@@ -230,15 +243,9 @@ private enum PluginEditorFactory {
             throw AudioHostError("The plugin Cocoa editor bundle failed to load: \(error.localizedDescription)")
         }
 
-        let classPointerOffset = MemoryLayout<UnsafeRawPointer?>.size
-        let classCount = max(0, (Int(propertySize) - classPointerOffset) / MemoryLayout<CFString?>.size)
-        let classNamesPointer = rawBuffer.advanced(by: classPointerOffset).assumingMemoryBound(to: Optional<CFString>.self)
         var attemptedClassNames: [String] = []
 
-        for index in 0..<classCount {
-            guard let className = classNamesPointer.advanced(by: index).pointee as String? else {
-                continue
-            }
+        for className in classNames {
             attemptedClassNames.append(className)
             if let viewController = makeCocoaPluginEditorViewController(
                 bundle: bundle,

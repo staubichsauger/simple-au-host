@@ -118,18 +118,50 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         clearRuntimeStatus()
         priorityController.activate(reason: "Low-latency audio hosting")
 
+        var previousBufferSizes: [(AudioDeviceID, Int)] = []
         do {
-            let sampleRateDifference = abs(configuration.inputDevice.nominalSampleRate - configuration.outputDevice.nominalSampleRate)
+            let liveInputSampleRate: Float64 = (try? getAudioObjectScalarProperty(
+                objectID: configuration.inputDevice.id,
+                selector: kAudioDevicePropertyNominalSampleRate,
+                scope: kAudioObjectPropertyScopeGlobal,
+                element: kAudioObjectPropertyElementMain
+            )) ?? configuration.inputDevice.nominalSampleRate
+            let liveOutputSampleRate: Float64 = (try? getAudioObjectScalarProperty(
+                objectID: configuration.outputDevice.id,
+                selector: kAudioDevicePropertyNominalSampleRate,
+                scope: kAudioObjectPropertyScopeGlobal,
+                element: kAudioObjectPropertyElementMain
+            )) ?? configuration.outputDevice.nominalSampleRate
+
+            let sampleRateDifference = abs(liveInputSampleRate - liveOutputSampleRate)
             guard sampleRateDifference < 0.5 else {
                 throw AudioHostError("Input and output sample rates must already match for multi track mode.")
             }
 
+            if let currentInputBufferSize: UInt32 = try? getAudioObjectScalarProperty(
+                objectID: configuration.inputDevice.id,
+                selector: kAudioDevicePropertyBufferFrameSize,
+                scope: kAudioObjectPropertyScopeGlobal,
+                element: kAudioObjectPropertyElementMain
+            ) {
+                previousBufferSizes.append((configuration.inputDevice.id, Int(currentInputBufferSize)))
+            }
             try applyBufferSize(configuration.bufferSize, to: configuration.inputDevice.id)
             if configuration.outputDevice.id != configuration.inputDevice.id {
+                if let currentOutputBufferSize: UInt32 = try? getAudioObjectScalarProperty(
+                    objectID: configuration.outputDevice.id,
+                    selector: kAudioDevicePropertyBufferFrameSize,
+                    scope: kAudioObjectPropertyScopeGlobal,
+                    element: kAudioObjectPropertyElementMain
+                ) {
+                    previousBufferSizes.append((configuration.outputDevice.id, Int(currentOutputBufferSize)))
+                }
                 try applyBufferSize(configuration.bufferSize, to: configuration.outputDevice.id)
             }
 
+            runtimeStateLock.lock()
             self.configuration = configuration
+            runtimeStateLock.unlock()
             let maxInternalFrames = max(
                 configuration.bufferSize,
                 max(configuration.latencyBufferSettings.bufferedFrames, configuration.latencyBufferSettings.broadcastFrames)
@@ -201,6 +233,9 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
             }
         } catch {
             stopOnLifecycleQueue()
+            for (deviceID, previousSize) in previousBufferSizes {
+                try? applyBufferSize(previousSize, to: deviceID)
+            }
             throw error
         }
     }
@@ -361,34 +396,64 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         return runtime.applySerializedPluginStates(statesByInsertID)
     }
 
+    private func hasActiveConfiguration() -> Bool {
+        runtimeStateLock.lock()
+        defer { runtimeStateLock.unlock() }
+        return configuration != nil
+    }
+
     func setTuneBypassed(_ isBypassed: Bool) throws -> Int {
-        guard configuration != nil else {
+        guard hasActiveConfiguration() else {
             throw AudioHostError("Start the engine before changing tune bypass.")
         }
 
-        return try currentTrackRuntimes().reduce(into: 0) { count, runtime in
-            count += try runtime.setWavesTuneRealtimeBypassed(isBypassed)
-            count += try runtime.setSimpleLiveTuneBypassed(isBypassed)
+        var totalCount = 0
+        var firstError: Error?
+        for runtime in currentTrackRuntimes() {
+            do {
+                totalCount += try runtime.setWavesTuneRealtimeBypassed(isBypassed)
+                totalCount += try runtime.setSimpleLiveTuneBypassed(isBypassed)
+            } catch {
+                if firstError == nil {
+                    firstError = error
+                }
+            }
         }
+        if let firstError {
+            throw firstError
+        }
+        return totalCount
     }
 
     func applyTuneKeySelection(_ selection: TuneKeySelection) throws -> Int {
-        guard configuration != nil else {
+        guard hasActiveConfiguration() else {
             throw AudioHostError("Start the engine before applying tune settings.")
         }
 
         let normalizedSelection = selection.normalized
-        return try currentTrackRuntimes().reduce(into: 0) { count, runtime in
-            count += try runtime.applyWavesTuneRealtimeKeySelection(normalizedSelection)
-            count += try runtime.applySimpleLiveTuneKeySelection(normalizedSelection)
+        var totalCount = 0
+        var firstError: Error?
+        for runtime in currentTrackRuntimes() {
+            do {
+                totalCount += try runtime.applyWavesTuneRealtimeKeySelection(normalizedSelection)
+                totalCount += try runtime.applySimpleLiveTuneKeySelection(normalizedSelection)
+            } catch {
+                if firstError == nil {
+                    firstError = error
+                }
+            }
         }
+        if let firstError {
+            throw firstError
+        }
+        return totalCount
     }
 
     func applyTuneStrength(
         _ strength: TuneStrengthPreset,
         to trackID: UUID
     ) throws -> Int {
-        guard configuration != nil else {
+        guard hasActiveConfiguration() else {
             throw AudioHostError("Start the engine before applying tune strength.")
         }
 
@@ -403,7 +468,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     func currentTuneStrengthPreset(
         for trackID: UUID
     ) throws -> TuneStrengthPreset? {
-        guard configuration != nil else {
+        guard hasActiveConfiguration() else {
             throw AudioHostError("Start the engine before reading tune strength.")
         }
 
@@ -505,7 +570,9 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         captureBufferList?.unsafeMutablePointer.deallocate()
         captureBufferList = nil
 
+        runtimeStateLock.lock()
         configuration = nil
+        runtimeStateLock.unlock()
         maxFramesPerSlice = 0
         callbackFrameCapacity = 0
         stagedOutputPrerollFrames = 0
@@ -536,6 +603,18 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         }
 
         let editorSession = try await runtime.makePluginEditorSession(pluginID: pluginID)
+        // Verify the engine did not stop or restart while editor creation awaited.
+        guard currentTrackRuntimes().contains(where: { $0 === runtime }) else {
+            editorSession.invalidate()
+            throw AudioHostError("The audio engine stopped while opening the plugin editor.")
+        }
+        if let existingWindow = pluginEditorWindows[editorKey] {
+            editorSession.invalidate()
+            existingWindow.showWindow(nil)
+            existingWindow.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         let windowController = PluginEditorWindowController(
             trackID: trackID,
             title: runtime.configuration.name,
@@ -564,7 +643,12 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
             throw AudioHostError("This track does not have a plugin loaded.")
         }
 
-        return try await runtime.makePluginEditorSession(pluginID: pluginID)
+        let editorSession = try await runtime.makePluginEditorSession(pluginID: pluginID)
+        guard currentTrackRuntimes().contains(where: { $0 === runtime }) else {
+            editorSession.invalidate()
+            throw AudioHostError("The audio engine stopped while opening the plugin editor.")
+        }
+        return editorSession
     }
 
     private func pluginEditorKey(trackID: UUID, pluginID: UUID?) -> String {
@@ -1214,7 +1298,11 @@ private extension MultiTrackAudioHostController {
             observedDevices.append(configuration.outputDevice.id)
         }
 
-        deviceObserver.startMonitoring(deviceIDs: observedDevices) { [weak self] message in
+        deviceObserver.startMonitoring(
+            deviceIDs: observedDevices,
+            expectedBufferSize: configuration.bufferSize,
+            expectedSampleRate: configuration.inputDevice.nominalSampleRate
+        ) { [weak self] message in
             self?.invalidateRuntime(message)
         }
     }
@@ -1224,9 +1312,12 @@ private extension MultiTrackAudioHostController {
         if runtimeStatus == nil {
             runtimeStatus = message
         }
+        let shards = bufferedWorkerShards
         runtimeStateLock.unlock()
         runtimeInvalidatedFlag.storeMax(1)
-        signalBufferedWorkers()
+        for shard in shards {
+            shard.signalWorkAvailable()
+        }
         stagedOutputWakeup.signal()
     }
 

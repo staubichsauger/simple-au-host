@@ -6,7 +6,7 @@ struct SimpleAUHostApp: App {
     private let closeCoordinator = AppCloseCoordinator()
 
     var body: some Scene {
-        WindowGroup {
+        Window("SimpleAUHost", id: "main") {
             MultiTrackView(closeCoordinator: closeCoordinator)
                 .frame(minWidth: 1100, minHeight: 760)
                 .background(MainWindowObserver(closeCoordinator: closeCoordinator))

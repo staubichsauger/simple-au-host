@@ -112,10 +112,19 @@ final class MultiTrackViewModel: ObservableObject {
         startupDropoutResetTask?.cancel()
         companionControlServer.stop()
         let controller = controller
-        Task { @MainActor in
-            controller.closePluginEditorWindows()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                controller.closePluginEditorWindows()
+            }
+            controller.stop()
+        } else {
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    controller.closePluginEditorWindows()
+                }
+            }
+            controller.stop()
         }
-        controller.stop()
     }
 
     var selectedInputDevice: AudioDeviceInfo? {

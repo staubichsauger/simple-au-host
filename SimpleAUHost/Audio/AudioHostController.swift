@@ -275,21 +275,17 @@ func getAudioObjectProperty<T>(
     if count == 0 {
         return []
     }
-    var values = [T](unsafeUninitializedCapacity: count) { _, initializedCount in
-        initializedCount = count
-    }
 
-    try values.withUnsafeMutableBytes { bytes in
-        guard let baseAddress = bytes.baseAddress else {
+    return try Array<T>(unsafeUninitializedCapacity: count) { buffer, initializedCount in
+        guard let baseAddress = buffer.baseAddress else {
             throw AudioHostError("Failed to read Core Audio property.")
         }
         try checkStatus(
             AudioObjectGetPropertyData(objectID, &address, 0, nil, &dataSize, baseAddress),
             "Failed to read Core Audio property"
         )
+        initializedCount = min(count, Int(dataSize) / MemoryLayout<T>.stride)
     }
-
-    return values
 }
 
 func getAudioObjectScalarProperty<T>(
@@ -563,46 +559,73 @@ final class FloatRingBuffer: @unchecked Sendable {
     }
 }
 
-final class AudioHardwareChangeObserver {
+final class AudioHardwareChangeObserver: @unchecked Sendable {
     private let queue = DispatchQueue(label: "SimpleAUHost.AudioHardwareChangeObserver")
     private var registrations: [(AudioDeviceID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private var generation: UInt64 = 0
 
-    func startMonitoring(deviceIDs: [AudioDeviceID], onChange: @escaping (String) -> Void) {
-        stop()
+    func startMonitoring(
+        deviceIDs: [AudioDeviceID],
+        expectedBufferSize: Int? = nil,
+        expectedSampleRate: Double? = nil,
+        onChange: @escaping @Sendable (String) -> Void
+    ) {
+        queue.sync {
+            removeRegistrationsLocked()
+            generation &+= 1
+            let activeGeneration = generation
 
-        let addresses = [
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyBufferFrameSize,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            ),
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyNominalSampleRate,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            ),
-            AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyDeviceIsAlive,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-        ]
+            let addresses = [
+                AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyBufferFrameSize,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                ),
+                AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyNominalSampleRate,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                ),
+                AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyDeviceIsAlive,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+            ]
 
-        for deviceID in Set(deviceIDs) {
-            for address in addresses {
-                var propertyAddress = address
-                let block: AudioObjectPropertyListenerBlock = { _, _ in
-                    onChange("Audio stopped because the device configuration changed. Restart the engine to re-open the devices.")
-                }
-                let status = AudioObjectAddPropertyListenerBlock(deviceID, &propertyAddress, queue, block)
-                if status == noErr {
-                    registrations.append((deviceID, address, block))
+            for deviceID in Set(deviceIDs) {
+                for address in addresses {
+                    var propertyAddress = address
+                    let selector = address.mSelector
+                    let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                        guard let self, self.generation == activeGeneration else { return }
+                        if !Self.shouldInvalidate(
+                            deviceID: deviceID,
+                            selector: selector,
+                            expectedBufferSize: expectedBufferSize,
+                            expectedSampleRate: expectedSampleRate
+                        ) {
+                            return
+                        }
+                        onChange("Audio stopped because the device configuration changed. Restart the engine to re-open the devices.")
+                    }
+                    let status = AudioObjectAddPropertyListenerBlock(deviceID, &propertyAddress, queue, block)
+                    if status == noErr {
+                        registrations.append((deviceID, address, block))
+                    }
                 }
             }
         }
     }
 
     func stop() {
+        queue.sync {
+            generation &+= 1
+            removeRegistrationsLocked()
+        }
+    }
+
+    private func removeRegistrationsLocked() {
         for (deviceID, address, block) in registrations {
             var propertyAddress = address
             AudioObjectRemovePropertyListenerBlock(deviceID, &propertyAddress, queue, block)
@@ -610,8 +633,52 @@ final class AudioHardwareChangeObserver {
         registrations.removeAll()
     }
 
+    private static func shouldInvalidate(
+        deviceID: AudioDeviceID,
+        selector: AudioObjectPropertySelector,
+        expectedBufferSize: Int?,
+        expectedSampleRate: Double?
+    ) -> Bool {
+        switch selector {
+        case kAudioDevicePropertyDeviceIsAlive:
+            if let isAlive: UInt32 = try? getAudioObjectScalarProperty(
+                objectID: deviceID,
+                selector: kAudioDevicePropertyDeviceIsAlive,
+                scope: kAudioObjectPropertyScopeGlobal,
+                element: kAudioObjectPropertyElementMain
+            ) {
+                return isAlive == 0
+            }
+            return true
+        case kAudioDevicePropertyBufferFrameSize:
+            if let expectedBufferSize,
+               let currentSize: UInt32 = try? getAudioObjectScalarProperty(
+                objectID: deviceID,
+                selector: kAudioDevicePropertyBufferFrameSize,
+                scope: kAudioObjectPropertyScopeGlobal,
+                element: kAudioObjectPropertyElementMain
+               ) {
+                return Int(currentSize) != expectedBufferSize
+            }
+            return true
+        case kAudioDevicePropertyNominalSampleRate:
+            if let expectedSampleRate,
+               let currentRate: Float64 = try? getAudioObjectScalarProperty(
+                objectID: deviceID,
+                selector: kAudioDevicePropertyNominalSampleRate,
+                scope: kAudioObjectPropertyScopeGlobal,
+                element: kAudioObjectPropertyElementMain
+               ) {
+                return abs(currentRate - expectedSampleRate) >= 0.5
+            }
+            return true
+        default:
+            return true
+        }
+    }
+
     deinit {
-        stop()
+        removeRegistrationsLocked()
     }
 }
 
