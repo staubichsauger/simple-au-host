@@ -149,7 +149,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private let lifecycleQueue = DispatchQueue(label: "SimpleAUHost.MultiTrackAudioHostController.lifecycle")
     private let deviceObserver = AudioHardwareChangeObserver()
     private var stagedOutputWakeup = AudioWorkerWakeup()
-    private let stagedOutputExitGroup = DispatchGroup()
+    private var stagedOutputExitGroup = DispatchGroup()
     private var runtimeStatus: String?
     /// Lock-free mirror of `runtimeStatus != nil` for the audio callbacks, which
     /// must not take `runtimeStateLock` (see the note on that lock). Non-zero
@@ -663,6 +663,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
             }
             detachedWedgedStagedResources.append(stagedOutputWakeup)
             stagedOutputWakeup = AudioWorkerWakeup()
+            stagedOutputExitGroup = DispatchGroup()
         }
         stagedOutputGroups.removeAll()
         outputDeviceWorkgroup = nil
@@ -1174,6 +1175,7 @@ private extension MultiTrackAudioHostController {
             bucketLoads[lightestIndex] += runtime.estimatedLoadWeight()
         }
 
+        let stagedWakeup = stagedOutputWakeup
         return try buckets.enumerated().compactMap { index, runtimes in
             guard !runtimes.isEmpty else { return nil }
             return try BufferedTrackWorkerShard(
@@ -1181,7 +1183,7 @@ private extension MultiTrackAudioHostController {
                 latencyClass: latencyClass,
                 tracks: runtimes,
                 recordDroppedFrames: { [weak self] in self?.recordDroppedFrames($0) },
-                signalStagedOutput: { [weak self] in self?.stagedOutputWakeup.signal() },
+                signalStagedOutput: { stagedWakeup.signal() },
                 runtimeInvalidatedFlag: runtimeInvalidatedFlag
             )
         }

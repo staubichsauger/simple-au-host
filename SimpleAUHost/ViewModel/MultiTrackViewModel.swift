@@ -622,6 +622,7 @@ final class MultiTrackViewModel: ObservableObject {
             return
         }
 
+        sessionLoadAttemptToken &+= 1
         isBusy = true
         statusMessage = "Requesting microphone access..."
 

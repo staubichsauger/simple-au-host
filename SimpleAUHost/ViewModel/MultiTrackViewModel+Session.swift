@@ -114,7 +114,7 @@ extension MultiTrackViewModel {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(sessionFile)
         try data.write(to: url, options: .atomic)
-        captureLivePluginStates(marksSessionDirty: false)
+        applySavedPluginStates(from: sessionFile.tracks)
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
         sessionReloadRetryContext = SessionReloadRetryContext(sessionURL: url, reopensAsTemplate: false)
@@ -150,7 +150,9 @@ extension MultiTrackViewModel {
             return
         }
 
-        captureLivePluginStates(marksSessionDirty: false)
+        // Apply the exact plugin states that were persisted to disk so any
+        // live knob edits made during the async write remain detectable.
+        applySavedPluginStates(from: sessionFile.tracks)
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
         sessionReloadRetryContext = SessionReloadRetryContext(sessionURL: url, reopensAsTemplate: false)
@@ -180,23 +182,28 @@ extension MultiTrackViewModel {
     func loadSessionAsync(from url: URL) async throws {
         sessionLoadAttemptToken &+= 1
         let attemptToken = sessionLoadAttemptToken
-        let (session, sessions) = try await Task.detached(priority: .userInitiated) {
-            let data = try Data(contentsOf: url)
-            let decodedSession: MultiTrackSessionFile
+        let decodedResult: Result<(MultiTrackSessionFile, [ManagedSessionFile]), Error> = await Task.detached(priority: .userInitiated) {
             do {
-                decodedSession = try JSONDecoder().decode(MultiTrackSessionFile.self, from: data)
+                let data = try Data(contentsOf: url)
+                let decodedSession: MultiTrackSessionFile
+                do {
+                    decodedSession = try JSONDecoder().decode(MultiTrackSessionFile.self, from: data)
+                } catch {
+                    throw AudioHostError("Failed to read the multi-track session file: \(error.localizedDescription)")
+                }
+                try decodedSession.validateFormatVersion()
+                let managed = (try? SAHManagedSessionStore.managedSessions()) ?? []
+                return .success((decodedSession, managed))
             } catch {
-                throw AudioHostError("Failed to read the multi-track session file: \(error.localizedDescription)")
+                return .failure(error)
             }
-            try decodedSession.validateFormatVersion()
-            let managed = (try? SAHManagedSessionStore.managedSessions()) ?? []
-            return (decodedSession, managed)
         }.value
 
-        guard attemptToken == sessionLoadAttemptToken, !isRunning else {
+        guard attemptToken == sessionLoadAttemptToken, !isRunning, !isBusy else {
             throw CancellationError()
         }
 
+        let (session, sessions) = try decodedResult.get()
         sessionLoadGeneration &+= 1
         sessionDeviceResolutionAlert = nil
         applySession(session, sourceURL: url)
@@ -372,6 +379,40 @@ extension MultiTrackViewModel {
             tracks: snapshotTracks,
             tuneState: tuneState.normalized
         )
+    }
+
+    private func applySavedPluginStates(from savedTracks: [MultiTrackTrackConfiguration]) {
+        let savedStatesByTrackID: [UUID: [UUID: Data]] = Dictionary(
+            savedTracks.map { track in
+                let insertStates = Dictionary(
+                    track.plugins.compactMap { insert in
+                        insert.pluginStateData.map { (insert.id, $0) }
+                    },
+                    uniquingKeysWith: { _, latest in latest }
+                )
+                return (track.id, insertStates)
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
+
+        var updatedTracks = tracks
+        var didChange = false
+        for index in updatedTracks.indices {
+            guard let insertStates = savedStatesByTrackID[updatedTracks[index].id] else { continue }
+            for pluginIndex in updatedTracks[index].plugins.indices {
+                let insertID = updatedTracks[index].plugins[pluginIndex].id
+                if let savedState = insertStates[insertID],
+                   updatedTracks[index].plugins[pluginIndex].pluginStateData != savedState {
+                    updatedTracks[index].plugins[pluginIndex].pluginStateData = savedState
+                    didChange = true
+                }
+            }
+        }
+        guard didChange else { return }
+        let previousApplyingState = isApplyingSessionState
+        isApplyingSessionState = true
+        tracks = updatedTracks
+        isApplyingSessionState = previousApplyingState
     }
 
     private func tracksWithLivePluginStates() -> [MultiTrackTrackConfiguration] {
