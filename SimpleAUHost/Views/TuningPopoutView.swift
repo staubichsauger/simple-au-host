@@ -9,7 +9,7 @@ struct TuningPopoutView: View {
                 viewModel: viewModel,
                 songSummary: songSummary,
                 showMissingInsertHint: false,
-                showsEditableSongRows: false
+                showsEditableSongRows: true
             )
             .padding(StudioTheme.gutter)
         }

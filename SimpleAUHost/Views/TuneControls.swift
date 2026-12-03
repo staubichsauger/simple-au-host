@@ -287,6 +287,7 @@ struct TuneSongRow: View {
     let onToggleKeyEditor: () -> Void
 
     @State private var isHovering = false
+    @FocusState private var isNotesFocused: Bool
 
     var body: some View {
         let isSelected = viewModel.tuneState.selectedSongID == song.id
@@ -370,7 +371,7 @@ struct TuneSongRow: View {
                 .foregroundStyle(StudioTheme.strongText)
                 .focused(focusedTitleID, equals: song.id)
 
-                if isSelected || isHovering || isEditingKey || !song.notes.isEmpty {
+                if isSelected || isHovering || isEditingKey || isNotesFocused || !song.notes.isEmpty {
                     TextField(
                         "Notes",
                         text: Binding(
@@ -381,6 +382,7 @@ struct TuneSongRow: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 11))
                     .foregroundStyle(StudioTheme.mutedText)
+                    .focused($isNotesFocused)
                 }
             } else {
                 Text(viewModel.tuneSongDisplayTitle(for: song, index: index))

@@ -215,7 +215,7 @@ The left column lists all managed shows, newest first. See [Show actions and sav
 
 ### Status
 
-The Status section displays the latest engine/status message and how many tracks are enabled out of the total.
+The Status section shows whether the engine is running, the latest status message (including live errors such as a plugin rejecting a preset), and how many tracks are enabled out of the total.
 
 ### Warnings
 
