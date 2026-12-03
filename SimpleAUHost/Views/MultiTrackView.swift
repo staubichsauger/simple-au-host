@@ -275,6 +275,18 @@ struct MultiTrackView: View {
         panel.makeKeyAndOrderFront(nil)
 
         tuningPopoutPanel = panel
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: panel,
+            queue: .main
+        ) { [weak panel] _ in
+            Task { @MainActor in
+                panel?.contentViewController = nil
+                if tuningPopoutPanel === panel {
+                    tuningPopoutPanel = nil
+                }
+            }
+        }
     }
 
     private func updateTelemetryPublishing() {

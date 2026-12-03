@@ -358,16 +358,25 @@ extension MultiTrackViewModel {
         guard isRunning else { return }
         let pluginStates = controller.pluginStateSnapshot()
         guard !pluginStates.isEmpty else { return }
-        for index in tracks.indices {
-            let trackID = tracks[index].id
+        var updatedTracks = tracks
+        var didChange = false
+        for index in updatedTracks.indices {
+            let trackID = updatedTracks[index].id
             guard let pluginStateMap = pluginStates[trackID] else { continue }
-            for pluginIndex in tracks[index].plugins.indices {
-                let pluginID = tracks[index].plugins[pluginIndex].id
-                if let pluginState = pluginStateMap[pluginID] {
-                    tracks[index].plugins[pluginIndex].pluginStateData = pluginState
+            for pluginIndex in updatedTracks[index].plugins.indices {
+                let pluginID = updatedTracks[index].plugins[pluginIndex].id
+                if let pluginState = pluginStateMap[pluginID],
+                   updatedTracks[index].plugins[pluginIndex].pluginStateData != pluginState {
+                    updatedTracks[index].plugins[pluginIndex].pluginStateData = pluginState
+                    didChange = true
                 }
             }
         }
+        guard didChange else { return }
+        let previousApplyingState = isApplyingSessionState
+        isApplyingSessionState = true
+        tracks = updatedTracks
+        isApplyingSessionState = previousApplyingState
     }
 
     func updateSessionNameIfNeeded() {

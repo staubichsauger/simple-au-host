@@ -76,8 +76,10 @@ enum SAHManagedSessionStore {
             options: [.skipsHiddenFiles]
         )
 
-        return try fileURLs.compactMap { url in
-            let resourceValues = try url.resourceValues(forKeys: resourceKeys)
+        return fileURLs.compactMap { url in
+            guard let resourceValues = try? url.resourceValues(forKeys: resourceKeys) else {
+                return nil
+            }
             guard resourceValues.isRegularFile == true else {
                 return nil
             }

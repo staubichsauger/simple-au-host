@@ -41,7 +41,14 @@ final class MultiTrackViewModel: ObservableObject {
 
     @Published private(set) var inputDevices: [AudioDeviceInfo] = []
     @Published private(set) var outputDevices: [AudioDeviceInfo] = []
-    @Published private(set) var plugins: [AudioUnitPluginInfo] = []
+    @Published private(set) var plugins: [AudioUnitPluginInfo] = [] {
+        didSet {
+            pluginsByID = Dictionary(uniqueKeysWithValues: plugins.map { ($0.id, $0) })
+            availablePluginIDs = Set(pluginsByID.keys)
+        }
+    }
+    private(set) var pluginsByID: [String: AudioUnitPluginInfo] = [:]
+    private(set) var availablePluginIDs: Set<String> = []
     @Published var selectedInputDeviceID: AudioDeviceID?
     @Published var selectedOutputDeviceID: AudioDeviceID?
     @Published var selectedBufferSize: Int = DefaultBufferSizes.hardwareFrames
@@ -74,9 +81,19 @@ final class MultiTrackViewModel: ObservableObject {
     @Published var loadsSavedSessionOnStartup = false
     @Published var startsEngineOnLaunch = false
     @Published var startupSavedSessionSelection: StartupSavedSessionSelection = .lastSaved
-    @Published var startupSpecificSessionURL: URL?
+    @Published var startupSpecificSessionURL: URL? {
+        didSet {
+            refreshStartupSessionExistence()
+        }
+    }
     @Published var opensStartupSpecificSessionAsTemplate = false
-    @Published var lastSavedSessionURL: URL?
+    @Published var lastSavedSessionURL: URL? {
+        didSet {
+            refreshStartupSessionExistence()
+        }
+    }
+    @Published private(set) var lastSavedSessionExists = false
+    @Published private(set) var startupSpecificSessionExists = false
     @Published var companionControlEndpointURLString = CompanionControlDefaults.baseURLString
     @Published var companionControlStatus = "Starting local Companion control API..."
     @Published var tuneState = MultiTrackTuneState()
@@ -91,6 +108,8 @@ final class MultiTrackViewModel: ObservableObject {
     private var startupDropoutResetTask: Task<Void, Never>?
     var currentSessionURL: URL?
     private var telemetryPublishingEnabled = false
+    private let telemetryPublishingEnabledFlag = AtomicCounter()
+    private var startupSessionExistenceTask: Task<Void, Never>?
     var copiedTrackProcessing: CopiedTrackProcessing?
     private var persistenceCancellables = Set<AnyCancellable>()
     var isApplyingSessionState = false
@@ -115,6 +134,7 @@ final class MultiTrackViewModel: ObservableObject {
     deinit {
         audioDropoutMonitorTask?.cancel()
         startupDropoutResetTask?.cancel()
+        startupSessionExistenceTask?.cancel()
         companionControlServer.stop()
         let controller = controller
         if Thread.isMainThread {
@@ -167,11 +187,6 @@ final class MultiTrackViewModel: ObservableObject {
         lastSavedSessionURL?.path
     }
 
-    var lastSavedSessionExists: Bool {
-        guard let lastSavedSessionURL else { return false }
-        return FileManager.default.fileExists(atPath: lastSavedSessionURL.path)
-    }
-
     var startupSpecificSessionDisplayName: String {
         guard let startupSpecificSessionURL else { return "No startup show selected." }
         return sessionDisplayName(for: startupSpecificSessionURL)
@@ -181,9 +196,24 @@ final class MultiTrackViewModel: ObservableObject {
         startupSpecificSessionURL?.path
     }
 
-    var startupSpecificSessionExists: Bool {
-        guard let startupSpecificSessionURL else { return false }
-        return FileManager.default.fileExists(atPath: startupSpecificSessionURL.path)
+    func refreshStartupSessionExistence() {
+        let lastSavedURL = lastSavedSessionURL
+        let startupSpecificURL = startupSpecificSessionURL
+        startupSessionExistenceTask?.cancel()
+        startupSessionExistenceTask = Task.detached(priority: .utility) { [weak self] in
+            let lastExists = lastSavedURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            let specificExists = startupSpecificURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if self.lastSavedSessionURL == lastSavedURL, self.lastSavedSessionExists != lastExists {
+                    self.lastSavedSessionExists = lastExists
+                }
+                if self.startupSpecificSessionURL == startupSpecificURL, self.startupSpecificSessionExists != specificExists {
+                    self.startupSpecificSessionExists = specificExists
+                }
+            }
+        }
     }
 
     var commonBufferSizeRange: ClosedRange<Int>? {
@@ -441,7 +471,7 @@ final class MultiTrackViewModel: ObservableObject {
 
     func pluginInsertLabel(for plugin: MultiTrackTrackConfiguration.PluginInsert, index: Int) -> String {
         if let pluginID = plugin.pluginID,
-           let pluginInfo = plugins.first(where: { $0.id == pluginID }) {
+           let pluginInfo = pluginsByID[pluginID] {
             return "\(index + 1). \(pluginInfo.name)"
         }
         return "\(index + 1). Empty insert"
@@ -759,7 +789,6 @@ final class MultiTrackViewModel: ObservableObject {
             warnings.append("Saved output device is not currently available. Reconnect it or choose another output before starting.")
         }
 
-        let availablePluginIDs = Set(plugins.map(\.id))
         for track in tracks where track.isEnabled {
             for insert in track.plugins {
                 if let pluginID = insert.pluginID, !availablePluginIDs.contains(pluginID) {
@@ -833,7 +862,7 @@ final class MultiTrackViewModel: ObservableObject {
             track,
             inputDevice: selectedInputDevice,
             outputDevice: selectedOutputDevice,
-            availablePluginIDs: Set(plugins.map(\.id))
+            availablePluginIDs: availablePluginIDs
         )
     }
 
@@ -905,6 +934,7 @@ final class MultiTrackViewModel: ObservableObject {
 
     func setTelemetryPublishingEnabled(_ enabled: Bool) {
         telemetryPublishingEnabled = enabled
+        telemetryPublishingEnabledFlag.store(enabled ? 1 : 0)
         guard enabled else { return }
         refreshPublishedTelemetry()
     }
@@ -928,16 +958,16 @@ final class MultiTrackViewModel: ObservableObject {
         audioDropoutMonitorTask?.cancel()
         audioDropoutMonitorTask = nil
         let controller = self.controller
+        let telemetryFlag = self.telemetryPublishingEnabledFlag
         audioDropoutMonitorTask = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
 
                 let runtimeStatus = controller.runtimeStatusMessage()
-                let dropoutCount = controller.audioDropoutCount()
-                let droppedFrameCount = controller.droppedFrameCount()
-                let telemetry = controller.telemetrySnapshot()
-
                 if let runtimeStatus {
+                    let dropoutCount = controller.audioDropoutCount()
+                    let droppedFrameCount = controller.droppedFrameCount()
+                    let telemetry = controller.telemetrySnapshot()
                     await MainActor.run {
                         self.applyTelemetrySnapshot(
                             dropoutCount: dropoutCount,
@@ -952,13 +982,18 @@ final class MultiTrackViewModel: ObservableObject {
                     return
                 }
 
-                await MainActor.run {
-                    guard self.telemetryPublishingEnabled else { return }
-                    self.applyTelemetrySnapshot(
-                        dropoutCount: dropoutCount,
-                        droppedFrameCount: droppedFrameCount,
-                        telemetry: telemetry
-                    )
+                if telemetryFlag.load() != 0 {
+                    let dropoutCount = controller.audioDropoutCount()
+                    let droppedFrameCount = controller.droppedFrameCount()
+                    let telemetry = controller.telemetrySnapshot()
+                    await MainActor.run {
+                        guard self.telemetryPublishingEnabled else { return }
+                        self.applyTelemetrySnapshot(
+                            dropoutCount: dropoutCount,
+                            droppedFrameCount: droppedFrameCount,
+                            telemetry: telemetry
+                        )
+                    }
                 }
 
                 try? await Task.sleep(for: .milliseconds(250))
@@ -1011,15 +1046,31 @@ private extension MultiTrackViewModel {
         droppedFrameCount: UInt64,
         telemetry: AudioEngineTelemetrySnapshot
     ) {
-        audioDropoutCount = dropoutCount
-        self.droppedFrameCount = droppedFrameCount
+        if audioDropoutCount != dropoutCount {
+            audioDropoutCount = dropoutCount
+        }
+        if self.droppedFrameCount != droppedFrameCount {
+            self.droppedFrameCount = droppedFrameCount
+        }
         let formattedTelemetry = EngineTelemetryFormatter.strings(for: telemetry)
-        telemetrySummary = formattedTelemetry.telemetrySummary
-        ringTelemetrySummary = formattedTelemetry.ringTelemetrySummary
-        workerTelemetrySummary = formattedTelemetry.workerTelemetrySummary
-        realtimeTelemetrySummary = formattedTelemetry.realtimeTelemetrySummary
-        bufferedTelemetrySummary = formattedTelemetry.bufferedTelemetrySummary
-        broadcastTelemetrySummary = formattedTelemetry.broadcastTelemetrySummary
+        if telemetrySummary != formattedTelemetry.telemetrySummary {
+            telemetrySummary = formattedTelemetry.telemetrySummary
+        }
+        if ringTelemetrySummary != formattedTelemetry.ringTelemetrySummary {
+            ringTelemetrySummary = formattedTelemetry.ringTelemetrySummary
+        }
+        if workerTelemetrySummary != formattedTelemetry.workerTelemetrySummary {
+            workerTelemetrySummary = formattedTelemetry.workerTelemetrySummary
+        }
+        if realtimeTelemetrySummary != formattedTelemetry.realtimeTelemetrySummary {
+            realtimeTelemetrySummary = formattedTelemetry.realtimeTelemetrySummary
+        }
+        if bufferedTelemetrySummary != formattedTelemetry.bufferedTelemetrySummary {
+            bufferedTelemetrySummary = formattedTelemetry.bufferedTelemetrySummary
+        }
+        if broadcastTelemetrySummary != formattedTelemetry.broadcastTelemetrySummary {
+            broadcastTelemetrySummary = formattedTelemetry.broadcastTelemetrySummary
+        }
     }
 
     func setupSessionChangeObservers() {
