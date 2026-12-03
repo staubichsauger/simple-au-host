@@ -387,51 +387,46 @@ final class AudioHostingPriorityController {
 /// Owns heap-allocated pthread primitives so they always operate on stable
 /// addresses. Passing class stored properties inout (`&mutex`) to C is not
 /// guaranteed to pin the property's address and is unsupported for
-/// `pthread_mutex_t`/`pthread_cond_t`.
+/// Realtime-safe wakeup latch backed by a Mach semaphore and an atomic flag.
 ///
-/// The mutex uses `PTHREAD_PRIO_INHERIT` because `signal()` is called from the
-/// realtime audio callbacks: without priority inheritance the realtime thread
-/// could block behind a preempted lower-priority worker holding the mutex
-/// (priority inversion → audible dropout).
-final class AudioWorkerWakeup {
-    private let mutex: UnsafeMutablePointer<pthread_mutex_t> = .allocate(capacity: 1)
-    private let condition: UnsafeMutablePointer<pthread_cond_t> = .allocate(capacity: 1)
-    private var isSignaled = false
+/// `signal()` is lock-free and coalesces redundant wakeups with a single atomic
+/// exchange, only issuing `semaphore_signal` on the 0 -> 1 transition. This
+/// avoids taking a mutex or incurring unnecessary kernel syscalls on Core Audio
+/// I/O callback threads.
+final class AudioWorkerWakeup: @unchecked Sendable {
+    private var semaphore: semaphore_t = 0
+    private let signaled = AtomicCounter()
+    private let hasSemaphore: Bool
 
     init() {
-        mutex.initialize(to: pthread_mutex_t())
-        condition.initialize(to: pthread_cond_t())
-        var mutexAttributes = pthread_mutexattr_t()
-        pthread_mutexattr_init(&mutexAttributes)
-        pthread_mutexattr_setprotocol(&mutexAttributes, PTHREAD_PRIO_INHERIT)
-        pthread_mutex_init(mutex, &mutexAttributes)
-        pthread_mutexattr_destroy(&mutexAttributes)
-        pthread_cond_init(condition, nil)
+        var created: semaphore_t = 0
+        let status = semaphore_create(mach_task_self_, &created, SYNC_POLICY_FIFO, 0)
+        if status == KERN_SUCCESS {
+            semaphore = created
+            hasSemaphore = true
+        } else {
+            hasSemaphore = false
+        }
     }
 
     deinit {
-        pthread_cond_destroy(condition)
-        pthread_mutex_destroy(mutex)
-        condition.deinitialize(count: 1)
-        mutex.deinitialize(count: 1)
-        condition.deallocate()
-        mutex.deallocate()
+        if hasSemaphore {
+            semaphore_destroy(mach_task_self_, semaphore)
+        }
     }
 
     func signal() {
-        pthread_mutex_lock(mutex)
-        isSignaled = true
-        pthread_cond_signal(condition)
-        pthread_mutex_unlock(mutex)
+        guard hasSemaphore else { return }
+        if signaled.exchange(1) == 0 {
+            semaphore_signal(semaphore)
+        }
     }
 
     func wait() {
-        pthread_mutex_lock(mutex)
-        while !isSignaled {
-            pthread_cond_wait(condition, mutex)
+        guard hasSemaphore else { return }
+        while signaled.exchange(0) == 0 {
+            semaphore_wait(semaphore)
         }
-        isSignaled = false
-        pthread_mutex_unlock(mutex)
     }
 }
 
@@ -460,6 +455,16 @@ final class AtomicCounter: @unchecked Sendable {
     @inline(__always)
     func load() -> UInt64 {
         SAHAtomicCounterLoad(pointer)
+    }
+
+    @inline(__always)
+    func store(_ value: UInt64) {
+        SAHAtomicCounterStore(pointer, value)
+    }
+
+    @inline(__always)
+    func exchange(_ value: UInt64) -> UInt64 {
+        SAHAtomicCounterExchange(pointer, value)
     }
 
     @inline(__always)

@@ -25,6 +25,8 @@ uint32_t SAHFloatRingBufferRead(SAHFloatRingBuffer *buffer, float *output, uint3
 uint32_t SAHFloatRingBufferWrite(SAHFloatRingBuffer *buffer, const float *input, uint32_t count);
 void SAHAtomicCounterReset(SAHAtomicCounter *counter);
 uint64_t SAHAtomicCounterLoad(const SAHAtomicCounter *counter);
+void SAHAtomicCounterStore(SAHAtomicCounter *counter, uint64_t value);
+uint64_t SAHAtomicCounterExchange(SAHAtomicCounter *counter, uint64_t value);
 void SAHAtomicCounterIncrement(SAHAtomicCounter *counter);
 void SAHAtomicCounterAdd(SAHAtomicCounter *counter, uint64_t amount);
 void SAHAtomicCounterStoreMax(SAHAtomicCounter *counter, uint64_t candidate);

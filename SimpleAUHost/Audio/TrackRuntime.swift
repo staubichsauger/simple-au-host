@@ -192,16 +192,33 @@ extension MultiTrackAudioHostController {
             frameCount: UInt32
         ) {
             guard configuration.latencyClass == .realtime else { return }
+            if configuration.channelCount == 2 {
+                guard let source2 else {
+                    recordDroppedFrames(frameCount)
+                    return
+                }
+                // Reserve a common frame count across both channels so stereo
+                // rings stay sample-aligned when near capacity.
+                let writableFrames = min(
+                    frameCount,
+                    min(realtimeInputRing1.availableWrite(), realtimeInputRing2.availableWrite())
+                )
+                if writableFrames > 0 {
+                    _ = realtimeInputRing1.write(from: source1, count: writableFrames)
+                    peakInputRingOccupancyFrames.storeMax(UInt64(realtimeInputRing1.availableRead()))
+                    _ = realtimeInputRing2.write(from: source2, count: writableFrames)
+                    peakInputRingOccupancyFrames.storeMax(UInt64(realtimeInputRing2.availableRead()))
+                }
+                if writableFrames < frameCount {
+                    recordDroppedFrames(frameCount - writableFrames)
+                }
+                return
+            }
+
             let writtenFrames1 = realtimeInputRing1.write(from: source1, count: frameCount)
             peakInputRingOccupancyFrames.storeMax(UInt64(realtimeInputRing1.availableRead()))
-            var droppedFrames = frameCount - writtenFrames1
-            if configuration.channelCount == 2, let source2 {
-                let writtenFrames2 = realtimeInputRing2.write(from: source2, count: frameCount)
-                peakInputRingOccupancyFrames.storeMax(UInt64(realtimeInputRing2.availableRead()))
-                droppedFrames = max(droppedFrames, frameCount - writtenFrames2)
-            }
-            if droppedFrames > 0 {
-                recordDroppedFrames(droppedFrames)
+            if writtenFrames1 < frameCount {
+                recordDroppedFrames(frameCount - writtenFrames1)
             }
         }
 

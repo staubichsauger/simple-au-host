@@ -12,15 +12,15 @@ extension MultiTrackAudioHostController {
         private let channelIndexMap: [Int: Int]
         private let recordDroppedFrames: @Sendable (UInt32) -> Void
         private let signalStagedOutput: @Sendable () -> Void
-        private let runtimeStatusMessage: @Sendable () -> String?
+        private let runtimeInvalidatedFlag: AtomicCounter
 
         private var inputRings: [FloatRingBuffer]
         private var stagedInputs: [UnsafeMutablePointer<Float>]
-        private let stateLock = NSLock()
         private let wakeup = AudioWorkerWakeup()
         private let exitGroup = DispatchGroup()
         private var workerThread: Thread?
-        private var shouldRun = false
+        private let shouldRunFlag = AtomicCounter()
+        private let waitingForOutputSpaceFlag = AtomicCounter()
 
         private let peakInputRingOccupancyFrames = AtomicCounter()
         private let renderTelemetry = RenderTelemetry()
@@ -33,14 +33,14 @@ extension MultiTrackAudioHostController {
             tracks: [TrackRuntime],
             recordDroppedFrames: @escaping @Sendable (UInt32) -> Void,
             signalStagedOutput: @escaping @Sendable () -> Void,
-            runtimeStatusMessage: @escaping @Sendable () -> String?
+            runtimeInvalidatedFlag: AtomicCounter
         ) throws {
             self.id = id
             self.latencyClass = latencyClass
             self.tracks = tracks
             self.recordDroppedFrames = recordDroppedFrames
             self.signalStagedOutput = signalStagedOutput
-            self.runtimeStatusMessage = runtimeStatusMessage
+            self.runtimeInvalidatedFlag = runtimeInvalidatedFlag
             self.processingFrames = tracks.first?.processingFrames ?? 0
 
             let orderedInputChannels = Set(tracks.flatMap(\.inputChannelOffsets)).sorted()
@@ -94,32 +94,59 @@ extension MultiTrackAudioHostController {
             peakWakeupsPerSecond.reset()
         }
 
-        func enqueueInput(from captureBufferList: UnsafeMutableAudioBufferListPointer, frameCount: UInt32) {
-            guard processingFrames > 0 else { return }
-            var droppedFrames: UInt32 = 0
+        @discardableResult
+        func enqueueInput(from captureBufferList: UnsafeMutableAudioBufferListPointer, frameCount: UInt32) -> Bool {
+            guard processingFrames > 0, !inputRings.isEmpty else { return false }
+
+            // Verify all channels in the shard exist and compute a common writable
+            // frame count so channels never skew out of alignment near capacity.
+            var writableFrames = frameCount
             for (ringIndex, channelOffset) in inputChannelOffsets.enumerated() {
-                guard channelOffset < captureBufferList.count,
-                      let source = captureBufferList[channelOffset].mData?.assumingMemoryBound(to: Float.self) else {
-                    droppedFrames = max(droppedFrames, frameCount)
-                    continue
+                guard channelOffset >= 0,
+                      channelOffset < captureBufferList.count,
+                      captureBufferList[channelOffset].mData != nil else {
+                    recordDroppedFrames(frameCount)
+                    return false
                 }
-                let writtenFrames = inputRings[ringIndex].write(from: source, count: frameCount)
-                peakInputRingOccupancyFrames.storeMax(UInt64(inputRings[ringIndex].availableRead()))
-                droppedFrames = max(droppedFrames, frameCount - writtenFrames)
+                writableFrames = min(writableFrames, inputRings[ringIndex].availableWrite())
             }
-            if droppedFrames > 0 {
-                recordDroppedFrames(droppedFrames)
+
+            var minAvailableAfterWrite = UInt32.max
+            if writableFrames > 0 {
+                for (ringIndex, channelOffset) in inputChannelOffsets.enumerated() {
+                    guard let source = captureBufferList[channelOffset].mData?.assumingMemoryBound(to: Float.self) else {
+                        continue
+                    }
+                    _ = inputRings[ringIndex].write(from: source, count: writableFrames)
+                    let available = inputRings[ringIndex].availableRead()
+                    peakInputRingOccupancyFrames.storeMax(UInt64(available))
+                    minAvailableAfterWrite = min(minAvailableAfterWrite, available)
+                }
+            } else {
+                for ring in inputRings {
+                    minAvailableAfterWrite = min(minAvailableAfterWrite, ring.availableRead())
+                }
             }
+
+            if writableFrames < frameCount {
+                recordDroppedFrames(frameCount - writableFrames)
+            }
+            return minAvailableAfterWrite >= UInt32(processingFrames)
         }
 
         func signalWorkAvailable() {
             wakeup.signal()
         }
 
+        func signalOutputSpaceAvailableIfWaiting() {
+            if waitingForOutputSpaceFlag.load() != 0 {
+                wakeup.signal()
+            }
+        }
+
         func startWorker(affinityTag: Int32?) {
-            stateLock.lock()
-            shouldRun = true
-            stateLock.unlock()
+            shouldRunFlag.store(1)
+            waitingForOutputSpaceFlag.reset()
             let exitGroup = self.exitGroup
             exitGroup.enter()
 
@@ -136,9 +163,7 @@ extension MultiTrackAudioHostController {
         }
 
         func requestStop() {
-            stateLock.lock()
-            shouldRun = false
-            stateLock.unlock()
+            shouldRunFlag.store(0)
 
             // `Thread.cancel()` only sets `isCancelled`; the wakeup signal below is
             // what actually unblocks a worker parked in `wakeup.wait()`. The wakeup
@@ -150,20 +175,23 @@ extension MultiTrackAudioHostController {
             wakeup.signal()
         }
 
-        func joinStopped() {
+        @discardableResult
+        func joinStopped() -> Bool {
+            var exitedCleanly = true
             if workerThread != nil {
                 if exitGroup.wait(timeout: .now() + .seconds(5)) == .timedOut {
-                    NSLog("SimpleAUHost: worker shard \(id) did not exit within 5 seconds; continuing to wait.")
-                    assertionFailure("Worker shard \(id) failed to stop in time")
-                    exitGroup.wait()
+                    NSLog("SimpleAUHost: worker shard \(id) did not exit within 5 seconds; detaching stalled worker.")
+                    exitedCleanly = false
                 }
             }
             workerThread = nil
+            return exitedCleanly
         }
 
-        func stopWorker() {
+        @discardableResult
+        func stopWorker() -> Bool {
             requestStop()
-            joinStopped()
+            return joinStopped()
         }
 
         private func prepareBuffers() throws {
@@ -179,9 +207,7 @@ extension MultiTrackAudioHostController {
         }
 
         private func shouldContinue() -> Bool {
-            stateLock.lock()
-            defer { stateLock.unlock() }
-            return shouldRun
+            shouldRunFlag.load() != 0
         }
 
         private func workerLoop(affinityTag: Int32?) {
@@ -197,21 +223,36 @@ extension MultiTrackAudioHostController {
             var windowActive: UInt64 = 0
 
             while shouldContinue() && !Thread.current.isCancelled {
-                // Permanent exit: a non-nil runtime status means the engine was
+                // Permanent exit: a non-zero flag means the engine was
                 // invalidated (e.g. device change) and must be restarted.
-                if runtimeStatusMessage() != nil {
+                if runtimeInvalidatedFlag.load() != 0 {
                     return
                 }
 
                 switch processReadiness(frameCount: frames) {
                 case .ready:
-                    break
-                case .waitingForInput, .waitingForOutputSpace:
-                    // Both the input producer (HW callbacks) and the output consumer
-                    // (staged output worker) signal this wakeup every cycle, so
-                    // waiting here never stalls while the engine runs. `continue`
-                    // re-evaluates `shouldContinue()` so shutdown cannot hang here.
+                    waitingForOutputSpaceFlag.store(0)
+                case .waitingForInput:
+                    waitingForOutputSpaceFlag.store(0)
                     wakeup.wait()
+                    windowWakeups += 1
+                    updateTimingWindow(
+                        now: currentUptimeNanoseconds(),
+                        windowStart: &windowStart,
+                        windowWakeups: &windowWakeups,
+                        windowActiveNanoseconds: &windowActive
+                    )
+                    continue
+                case .waitingForOutputSpace:
+                    waitingForOutputSpaceFlag.store(1)
+                    // Re-check after setting the flag so we cannot miss a wakeup
+                    // from the consumer freeing output ring space concurrently.
+                    if processReadiness(frameCount: frames) == .ready {
+                        waitingForOutputSpaceFlag.store(0)
+                        break
+                    }
+                    wakeup.wait()
+                    waitingForOutputSpaceFlag.store(0)
                     windowWakeups += 1
                     updateTimingWindow(
                         now: currentUptimeNanoseconds(),

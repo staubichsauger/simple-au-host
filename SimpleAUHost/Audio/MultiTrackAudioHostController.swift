@@ -75,7 +75,6 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private let runtimeStateLock = NSLock()
     private let lifecycleQueue = DispatchQueue(label: "SimpleAUHost.MultiTrackAudioHostController.lifecycle")
     private let deviceObserver = AudioHardwareChangeObserver()
-    private let stagedOutputStateLock = NSLock()
     private let stagedOutputWakeup = AudioWorkerWakeup()
     private let stagedOutputExitGroup = DispatchGroup()
     private var runtimeStatus: String?
@@ -83,8 +82,12 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     /// must not take `runtimeStateLock` (see the note on that lock). Non-zero
     /// means the runtime has been invalidated and callbacks should output silence.
     private let runtimeInvalidatedFlag = AtomicCounter()
+    private let callbackFrameCapacityExceededFlag = AtomicCounter()
     private var stagedOutputThread: Thread?
-    private var shouldRunStagedOutputWorker = false
+    private let shouldRunStagedOutputFlag = AtomicCounter()
+    /// Retains any worker shard whose third-party Audio Unit hung past the
+    /// shutdown timeout so the wedged thread never accesses freed memory.
+    private var detachedWedgedShards: [BufferedTrackWorkerShard] = []
     private var stagedOutputPrimed = false
     private var stagedOutputPrerollFrames = 0
     private var inputRingCapacityFrames = 0
@@ -230,8 +233,15 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
 
     func runtimeStatusMessage() -> String? {
         runtimeStateLock.lock()
-        defer { runtimeStateLock.unlock() }
-        return runtimeStatus
+        let status = runtimeStatus
+        runtimeStateLock.unlock()
+        if let status {
+            return status
+        }
+        if callbackFrameCapacityExceededFlag.load() != 0 {
+            return "Audio stopped because the device changed its callback size beyond the allocated safety margin. Restart the engine."
+        }
+        return nil
     }
 
     private struct RuntimeCollectionsSnapshot {
@@ -832,9 +842,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         }
 
         for shard in bufferedWorkerShards {
-            shard.enqueueInput(from: captureBufferList, frameCount: inNumberFrames)
+            if shard.enqueueInput(from: captureBufferList, frameCount: inNumberFrames) {
+                shard.signalWorkAvailable()
+            }
         }
-        signalBufferedWorkers()
 
         return noErr
     }
@@ -846,16 +857,24 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     ) -> OSStatus {
         guard let ioData else { return noErr }
         let frameCount = Int(inNumberFrames)
-        let bytes = UInt32(frameCount * MemoryLayout<Float>.size)
         let outputBuffers = UnsafeMutableAudioBufferListPointer(ioData)
+        if let status = statusForInvalidCallbackFrameCount(frameCount) {
+            for bufferIndex in 0..<outputBuffers.count {
+                let capacityFrames = Int(outputBuffers[bufferIndex].mDataByteSize) / MemoryLayout<Float>.size
+                let safeFrames = min(frameCount, capacityFrames)
+                if safeFrames > 0, let destination = outputBuffers[bufferIndex].mData?.assumingMemoryBound(to: Float.self) {
+                    clearAudioBuffer(destination, frameCount: safeFrames)
+                }
+            }
+            return status
+        }
+
+        let bytes = UInt32(frameCount * MemoryLayout<Float>.size)
         for bufferIndex in 0..<outputBuffers.count {
             outputBuffers[bufferIndex].mDataByteSize = bytes
             if let destination = outputBuffers[bufferIndex].mData?.assumingMemoryBound(to: Float.self) {
                 clearAudioBuffer(destination, frameCount: frameCount)
             }
-        }
-        if let status = statusForInvalidCallbackFrameCount(frameCount) {
-            return status
         }
         if runtimeInvalidatedFlag.load() != 0 {
             return noErr
@@ -876,8 +895,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         for runtime in realtimeTrackRuntimes {
             runtime.mixRealtimeOutput(into: outputBuffers, hardwareFrames: frameCount)
         }
-        stagedOutputWakeup.signal()
-        signalBufferedWorkers()
+        if !sharedStagedOutputBuffers.isEmpty {
+            stagedOutputWakeup.signal()
+        }
+        signalBufferedWorkersWaitingForOutputSpace()
 
         return noErr
     }
@@ -940,7 +961,7 @@ private extension MultiTrackAudioHostController {
                 tracks: runtimes,
                 recordDroppedFrames: { [weak self] in self?.recordDroppedFrames($0) },
                 signalStagedOutput: { [weak self] in self?.stagedOutputWakeup.signal() },
-                runtimeStatusMessage: { [weak self] in self?.runtimeStatusMessage() }
+                runtimeInvalidatedFlag: runtimeInvalidatedFlag
             )
         }
     }
@@ -960,7 +981,10 @@ private extension MultiTrackAudioHostController {
 
     func joinBufferedWorkers() {
         for shard in bufferedWorkerShards {
-            shard.joinStopped()
+            if !shard.joinStopped() {
+                detachedWedgedShards.append(shard)
+                invalidateRuntime("Audio worker shard \(shard.id) did not respond during stop. A plugin may be hung.")
+            }
         }
     }
 
@@ -975,10 +999,14 @@ private extension MultiTrackAudioHostController {
         }
     }
 
+    func signalBufferedWorkersWaitingForOutputSpace() {
+        for shard in bufferedWorkerShards {
+            shard.signalOutputSpaceAvailableIfWaiting()
+        }
+    }
+
     func startStagedOutputWorker() {
-        stagedOutputStateLock.lock()
-        shouldRunStagedOutputWorker = true
-        stagedOutputStateLock.unlock()
+        shouldRunStagedOutputFlag.store(1)
         let exitGroup = self.stagedOutputExitGroup
         exitGroup.enter()
 
@@ -995,9 +1023,7 @@ private extension MultiTrackAudioHostController {
     }
 
     func requestStagedOutputWorkerStop() {
-        stagedOutputStateLock.lock()
-        shouldRunStagedOutputWorker = false
-        stagedOutputStateLock.unlock()
+        shouldRunStagedOutputFlag.store(0)
 
         // See `BufferedTrackWorkerShard.requestStop()` for the shutdown invariant:
         // the wakeup signal (not `cancel()`) unblocks a parked worker, and the
@@ -1009,9 +1035,8 @@ private extension MultiTrackAudioHostController {
     func joinStagedOutputWorker() {
         if stagedOutputThread != nil {
             if stagedOutputExitGroup.wait(timeout: .now() + .seconds(5)) == .timedOut {
-                NSLog("SimpleAUHost: staged output worker did not exit within 5 seconds; continuing to wait.")
-                assertionFailure("Staged output worker failed to stop in time")
-                stagedOutputExitGroup.wait()
+                NSLog("SimpleAUHost: staged output worker did not exit within 5 seconds; detaching stalled worker.")
+                invalidateRuntime("Audio staged output worker did not respond during stop.")
             }
         }
         stagedOutputThread = nil
@@ -1023,9 +1048,7 @@ private extension MultiTrackAudioHostController {
     }
 
     func shouldStagedOutputWorkerContinue() -> Bool {
-        stagedOutputStateLock.lock()
-        defer { stagedOutputStateLock.unlock() }
-        return shouldRunStagedOutputWorker
+        shouldRunStagedOutputFlag.load() != 0
     }
 
     func stagedOutputWorkerLoop() {
@@ -1034,9 +1057,9 @@ private extension MultiTrackAudioHostController {
         let frames = configuration.bufferSize
 
         while shouldStagedOutputWorkerContinue() && !Thread.current.isCancelled {
-            // Permanent exit: a non-nil runtime status means the engine was
+            // Permanent exit: a non-zero flag means the engine was
             // invalidated (e.g. device change) and must be restarted.
-            if runtimeStatusMessage() != nil {
+            if runtimeInvalidatedFlag.load() != 0 {
                 return
             }
 
@@ -1063,7 +1086,7 @@ private extension MultiTrackAudioHostController {
                     recordDroppedFrames(UInt32(frames) - writtenFrames)
                 }
             }
-            signalBufferedWorkers()
+            signalBufferedWorkersWaitingForOutputSpace()
         }
     }
 
@@ -1212,13 +1235,20 @@ private extension MultiTrackAudioHostController {
         runtimeStatus = nil
         runtimeStateLock.unlock()
         runtimeInvalidatedFlag.reset()
+        callbackFrameCapacityExceededFlag.reset()
     }
 
     func statusForInvalidCallbackFrameCount(_ frameCount: Int) -> OSStatus? {
         guard frameCount > callbackFrameCapacity else {
             return nil
         }
-        invalidateRuntime("Audio stopped because the device changed its callback size beyond the allocated safety margin. Restart the engine.")
+        // Realtime-safe invalidation: publish via atomics and lock-free wakeups
+        // instead of acquiring `runtimeStateLock` or allocating a String on the IO thread.
+        if callbackFrameCapacityExceededFlag.exchange(1) == 0 {
+            runtimeInvalidatedFlag.storeMax(1)
+            signalBufferedWorkers()
+            stagedOutputWakeup.signal()
+        }
         recordDroppedFrames(UInt32(frameCount))
         return noErr
     }

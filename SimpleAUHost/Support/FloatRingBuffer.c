@@ -153,7 +153,23 @@ uint64_t SAHAtomicCounterLoad(const SAHAtomicCounter *counter) {
         return 0;
     }
 
-    return atomic_load_explicit(&counter->value, memory_order_relaxed);
+    return atomic_load_explicit(&counter->value, memory_order_acquire);
+}
+
+void SAHAtomicCounterStore(SAHAtomicCounter *counter, uint64_t value) {
+    if (counter == NULL) {
+        return;
+    }
+
+    atomic_store_explicit(&counter->value, value, memory_order_release);
+}
+
+uint64_t SAHAtomicCounterExchange(SAHAtomicCounter *counter, uint64_t value) {
+    if (counter == NULL) {
+        return 0;
+    }
+
+    return atomic_exchange_explicit(&counter->value, value, memory_order_acq_rel);
 }
 
 void SAHAtomicCounterIncrement(SAHAtomicCounter *counter) {
