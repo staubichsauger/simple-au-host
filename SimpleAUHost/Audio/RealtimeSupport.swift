@@ -1,3 +1,4 @@
+import CoreAudio
 import Darwin
 import Foundation
 
@@ -24,18 +25,39 @@ private func sysctlInt(named name: String) -> Int? {
     return Int(value)
 }
 
-func bestEffortSetCurrentThreadAffinity(tag: Int32) {
-    let thread = mach_thread_self()
-    defer { mach_port_deallocate(mach_task_self_, thread) }
-    var policy = thread_affinity_policy_data_t(affinity_tag: tag)
-    withUnsafeMutablePointer(to: &policy) { pointer in
-        pointer.withMemoryRebound(to: integer_t.self, capacity: 1) { rebounded in
-            _ = thread_policy_set(
-                thread,
-                thread_policy_flavor_t(THREAD_AFFINITY_POLICY),
-                rebounded,
-                1
-            )
+func fetchAudioDeviceWorkgroup(deviceID: AudioDeviceID) -> os_workgroup_t? {
+    var address = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyIOThreadOSWorkgroup,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    var unmanagedWorkgroup: Unmanaged<os_workgroup_t>?
+    var size = UInt32(MemoryLayout<Unmanaged<os_workgroup_t>?>.size)
+    let status = AudioObjectGetPropertyData(
+        deviceID,
+        &address,
+        0,
+        nil,
+        &size,
+        &unmanagedWorkgroup
+    )
+    guard status == noErr, let unmanagedWorkgroup else {
+        return nil
+    }
+    return unmanagedWorkgroup.takeRetainedValue()
+}
+
+func withAudioWorkgroup<T>(_ workgroup: os_workgroup_t?, body: () -> T) -> T {
+    guard let workgroup else {
+        return body()
+    }
+    let rawWorkgroup = Unmanaged.passUnretained(workgroup).toOpaque()
+    var joinToken = SAHWorkgroupToken()
+    let joined = SAHWorkgroupJoin(rawWorkgroup, &joinToken)
+    defer {
+        if joined {
+            SAHWorkgroupLeave(rawWorkgroup, &joinToken)
         }
     }
+    return body()
 }

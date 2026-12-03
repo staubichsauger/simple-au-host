@@ -205,3 +205,23 @@ void SAHAtomicCounterStoreMax(SAHAtomicCounter *counter, uint64_t candidate) {
         }
     }
 }
+
+bool SAHWorkgroupJoin(void *workgroup, SAHWorkgroupToken *outToken) {
+    if (workgroup == NULL || outToken == NULL) {
+        return false;
+    }
+    outToken->joined = false;
+    if (os_workgroup_join((os_workgroup_t)workgroup, &outToken->token) == 0) {
+        outToken->joined = true;
+        return true;
+    }
+    return false;
+}
+
+void SAHWorkgroupLeave(void *workgroup, SAHWorkgroupToken *token) {
+    if (workgroup == NULL || token == NULL || !token->joined) {
+        return;
+    }
+    os_workgroup_leave((os_workgroup_t)workgroup, &token->token);
+    token->joined = false;
+}

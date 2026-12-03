@@ -5,6 +5,79 @@ import Darwin
 import Foundation
 
 final class MultiTrackAudioHostController: @unchecked Sendable {
+    private final class StagedOutputChannelGroup: @unchecked Sendable {
+        let tracks: [TrackRuntime]
+        let outputChannelOffsets: [Int]
+        let channelIndexMap: [Int: Int]
+        let rings: [FloatRingBuffer]
+        let scratchBuffers: [UnsafeMutablePointer<Float>]
+        let prerollFrames: Int
+        var isPrimed = false
+        var hasCompletedInitialPrime = false
+
+        init(
+            tracks: [TrackRuntime],
+            outputChannelCount: Int,
+            hardwareBufferSize: Int,
+            prerollFrames: Int
+        ) throws {
+            self.tracks = tracks
+            self.prerollFrames = prerollFrames
+
+            var usedChannels = Set<Int>()
+            for track in tracks {
+                let startOffset = track.configuration.outputStartChannel - 1
+                if startOffset >= 0, startOffset < outputChannelCount {
+                    usedChannels.insert(startOffset)
+                }
+                if track.configuration.channelCount == 2,
+                   startOffset + 1 >= 0,
+                   startOffset + 1 < outputChannelCount {
+                    usedChannels.insert(startOffset + 1)
+                }
+            }
+
+            let orderedChannels = usedChannels.sorted()
+            self.outputChannelOffsets = orderedChannels
+            self.channelIndexMap = Dictionary(uniqueKeysWithValues: orderedChannels.enumerated().map { ($1, $0) })
+
+            let ringCapacityFrames = max(
+                4096,
+                max(hardwareBufferSize * 32, prerollFrames * 2)
+            )
+            let ringCapacity = UInt32(min(ringCapacityFrames, Int(UInt32.max)))
+
+            var createdRings: [FloatRingBuffer] = []
+            var createdScratch: [UnsafeMutablePointer<Float>] = []
+            do {
+                for _ in orderedChannels {
+                    let ring = FloatRingBuffer()
+                    guard ring.initialize(minimumCapacity: ringCapacity) else {
+                        throw AudioHostError("Failed to allocate staged output buffer.")
+                    }
+                    createdRings.append(ring)
+                    createdScratch.append(UnsafeMutablePointer<Float>.allocate(capacity: hardwareBufferSize))
+                }
+            } catch {
+                for pointer in createdScratch {
+                    pointer.deallocate()
+                }
+                throw error
+            }
+            self.rings = createdRings
+            self.scratchBuffers = createdScratch
+        }
+
+        deinit {
+            for pointer in scratchBuffers {
+                pointer.deallocate()
+            }
+        }
+
+        var maxRingCapacityFrames: Int {
+            rings.reduce(0) { max($0, Int($1.capacity)) }
+        }
+    }
     private func recordDroppedFrames(_ frameCount: UInt32) {
         guard frameCount > 0 else { return }
         audioDropoutCounter.increment()
@@ -43,8 +116,8 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private var bufferedWorkerShards: [BufferedTrackWorkerShard] = []
     private var captureBufferList: UnsafeMutableAudioBufferListPointer?
     private var captureChannelBuffers: [UnsafeMutablePointer<Float>] = []
-    private var sharedStagedOutputBuffers: [FloatRingBuffer] = []
-    private var stagedOutputScratchBuffers: [UnsafeMutablePointer<Float>] = []
+    private var stagedOutputGroups: [StagedOutputChannelGroup] = []
+    private var outputDeviceWorkgroup: os_workgroup_t?
     private var maxFramesPerSlice: UInt32 = 0
     private var callbackFrameCapacity: Int = 0
     private let audioDropoutCounter = AtomicCounter()
@@ -88,8 +161,6 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     /// Retains any worker shard whose third-party Audio Unit hung past the
     /// shutdown timeout so the wedged thread never accesses freed memory.
     private var detachedWedgedShards: [BufferedTrackWorkerShard] = []
-    private var stagedOutputPrimed = false
-    private var stagedOutputPrerollFrames = 0
     private var inputRingCapacityFrames = 0
     private var peakTrackOutputRingCapacityFrames = 0
     private var stagedOutputRingCapacityFrames = 0
@@ -218,9 +289,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                 inputChannelCount: configuration.inputDevice.inputChannelCount,
                 frameCapacity: callbackFrameCapacity
             )
+            outputDeviceWorkgroup = fetchAudioDeviceWorkgroup(deviceID: configuration.outputDevice.id)
             try prepareStagedOutputBuffers(outputChannelCount: configuration.outputDevice.outputChannelCount)
             installDeviceObservers(for: configuration)
-            if !bufferedTrackRuntimes.isEmpty || !broadcastTrackRuntimes.isEmpty {
+            if !stagedOutputGroups.isEmpty {
                 startStagedOutputWorker()
             }
             startBufferedWorkers()
@@ -557,16 +629,13 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         stagedOutputRingCapacityFrames = 0
         runtimeStateLock.unlock()
 
-        sharedStagedOutputBuffers.removeAll()
+        stagedOutputGroups.removeAll()
+        outputDeviceWorkgroup = nil
 
         for pointer in captureChannelBuffers {
             pointer.deallocate()
         }
         captureChannelBuffers.removeAll()
-        for pointer in stagedOutputScratchBuffers {
-            pointer.deallocate()
-        }
-        stagedOutputScratchBuffers.removeAll()
         captureBufferList?.unsafeMutablePointer.deallocate()
         captureBufferList = nil
 
@@ -575,7 +644,6 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         runtimeStateLock.unlock()
         maxFramesPerSlice = 0
         callbackFrameCapacity = 0
-        stagedOutputPrerollFrames = 0
         nextExpectedInputSampleTime = nil
         nextExpectedOutputSampleTime = nil
         clearRuntimeStatus()
@@ -683,44 +751,49 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     }
 
     private func prepareStagedOutputBuffers(outputChannelCount: Int) throws {
-        for pointer in stagedOutputScratchBuffers {
-            pointer.deallocate()
-        }
-        stagedOutputScratchBuffers.removeAll()
-        sharedStagedOutputBuffers.removeAll()
-        stagedOutputPrimed = false
-        stagedOutputPrerollFrames = 0
+        stagedOutputGroups.removeAll()
         runtimeStateLock.lock()
         stagedOutputRingCapacityFrames = 0
         runtimeStateLock.unlock()
 
         guard let configuration else { return }
-        let maxProcessingFrames = maxNonRealtimeProcessingFrames()
-        let processingPrerollFrames = broadcastTrackRuntimes.isEmpty
-            ? maxProcessingFrames
-            : maxProcessingFrames * max(1, configuration.latencyBufferSettings.broadcastPrerollMultiplier)
-        stagedOutputPrerollFrames = max(
-            configuration.bufferSize * 2,
-            processingPrerollFrames
-        )
-        let ringCapacityFrames = max(
-            4096,
-            max(configuration.bufferSize * 32, stagedOutputPrerollFrames * 2)
-        )
-        let ringCapacity = UInt32(min(ringCapacityFrames, Int(UInt32.max)))
+        guard !bufferedTrackRuntimes.isEmpty || !broadcastTrackRuntimes.isEmpty else { return }
 
-        var newStagedOutputRingCapacityFrames = 0
-        for _ in 0..<outputChannelCount {
-            let buffer = FloatRingBuffer()
-            guard buffer.initialize(minimumCapacity: ringCapacity) else {
-                throw AudioHostError("Failed to allocate staged output buffer.")
+        var groups: [StagedOutputChannelGroup] = []
+        if !bufferedTrackRuntimes.isEmpty {
+            let bufferedProcessing = bufferedTrackRuntimes.reduce(0) { max($0, $1.processingFrames) }
+            let bufferedPreroll = max(configuration.bufferSize * 2, bufferedProcessing)
+            let group = try StagedOutputChannelGroup(
+                tracks: bufferedTrackRuntimes,
+                outputChannelCount: outputChannelCount,
+                hardwareBufferSize: configuration.bufferSize,
+                prerollFrames: bufferedPreroll
+            )
+            if !group.rings.isEmpty {
+                groups.append(group)
             }
-            sharedStagedOutputBuffers.append(buffer)
-            stagedOutputScratchBuffers.append(UnsafeMutablePointer<Float>.allocate(capacity: configuration.bufferSize))
-            newStagedOutputRingCapacityFrames = max(newStagedOutputRingCapacityFrames, Int(buffer.capacity))
         }
+        if !broadcastTrackRuntimes.isEmpty {
+            let broadcastProcessing = broadcastTrackRuntimes.reduce(0) { max($0, $1.processingFrames) }
+            let broadcastPreroll = max(
+                configuration.bufferSize * 2,
+                broadcastProcessing * max(1, configuration.latencyBufferSettings.broadcastPrerollMultiplier)
+            )
+            let group = try StagedOutputChannelGroup(
+                tracks: broadcastTrackRuntimes,
+                outputChannelCount: outputChannelCount,
+                hardwareBufferSize: configuration.bufferSize,
+                prerollFrames: broadcastPreroll
+            )
+            if !group.rings.isEmpty {
+                groups.append(group)
+            }
+        }
+
+        stagedOutputGroups = groups
+        let maxRingCapacity = groups.reduce(0) { max($0, $1.maxRingCapacityFrames) }
         runtimeStateLock.lock()
-        stagedOutputRingCapacityFrames = newStagedOutputRingCapacityFrames
+        stagedOutputRingCapacityFrames = maxRingCapacity
         runtimeStateLock.unlock()
     }
 
@@ -979,7 +1052,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         for runtime in realtimeTrackRuntimes {
             runtime.mixRealtimeOutput(into: outputBuffers, hardwareFrames: frameCount)
         }
-        if !sharedStagedOutputBuffers.isEmpty {
+        if !stagedOutputGroups.isEmpty {
             stagedOutputWakeup.signal()
         }
         signalBufferedWorkersWaitingForOutputSpace()
@@ -1051,9 +1124,9 @@ private extension MultiTrackAudioHostController {
     }
 
     func startBufferedWorkers() {
-        let affinityBase: Int32 = 11
-        for (index, shard) in bufferedWorkerShards.enumerated() {
-            shard.startWorker(affinityTag: affinityBase + Int32(index))
+        let workgroup = outputDeviceWorkgroup
+        for shard in bufferedWorkerShards {
+            shard.startWorker(workgroup: workgroup)
         }
     }
 
@@ -1136,114 +1209,119 @@ private extension MultiTrackAudioHostController {
     }
 
     func stagedOutputWorkerLoop() {
-        guard let configuration, !(bufferedTrackRuntimes.isEmpty && broadcastTrackRuntimes.isEmpty) else { return }
+        guard let configuration, !stagedOutputGroups.isEmpty else { return }
         promoteCurrentThreadToAudioWorkerQoS(QOS_CLASS_USER_INTERACTIVE)
         let frames = configuration.bufferSize
+        let requestedFrames = UInt32(frames)
 
-        while shouldStagedOutputWorkerContinue() && !Thread.current.isCancelled {
-            // Permanent exit: a non-zero flag means the engine was
-            // invalidated (e.g. device change) and must be restarted.
-            if runtimeInvalidatedFlag.load() != 0 {
-                return
-            }
+        withAudioWorkgroup(outputDeviceWorkgroup) {
+            while shouldStagedOutputWorkerContinue() && !Thread.current.isCancelled {
+                // Permanent exit: a non-zero flag means the engine was
+                // invalidated (e.g. device change) and must be restarted.
+                if runtimeInvalidatedFlag.load() != 0 {
+                    return
+                }
 
-            let hasRingSpace = sharedStagedOutputBuffers.allSatisfy {
-                $0.availableWrite() >= UInt32(frames)
-            }
-            let hasTrackOutput = canStageNonRealtimeOutput(frames: frames)
+                var didWork = false
+                for group in stagedOutputGroups {
+                    let hasRingSpace = group.rings.allSatisfy {
+                        $0.availableWrite() >= requestedFrames
+                    }
+                    guard hasRingSpace else { continue }
 
-            guard hasRingSpace, hasTrackOutput else {
-                stagedOutputWakeup.wait()
-                continue
-            }
+                    let hasTrackOutput: Bool
+                    if group.hasCompletedInitialPrime {
+                        hasTrackOutput = group.tracks.contains { $0.hasBufferedOutput(frames: frames) }
+                    } else {
+                        hasTrackOutput = group.tracks.allSatisfy { $0.hasBufferedOutput(frames: frames) }
+                        if hasTrackOutput {
+                            group.hasCompletedInitialPrime = true
+                        }
+                    }
+                    guard hasTrackOutput else { continue }
 
-            for pointer in stagedOutputScratchBuffers {
-                clearAudioBuffer(pointer, frameCount: frames)
-            }
+                    for pointer in group.scratchBuffers {
+                        clearAudioBuffer(pointer, frameCount: frames)
+                    }
 
-            stageNonRealtimeOutput(into: stagedOutputScratchBuffers, frames: frames)
+                    for runtime in group.tracks {
+                        let startOffset = runtime.configuration.outputStartChannel - 1
+                        guard let idx1 = group.channelIndexMap[startOffset] else { continue }
+                        let destination1 = group.scratchBuffers[idx1]
+                        let destination2: UnsafeMutablePointer<Float>? = if runtime.configuration.channelCount == 2,
+                            let idx2 = group.channelIndexMap[startOffset + 1] {
+                            group.scratchBuffers[idx2]
+                        } else {
+                            nil
+                        }
+                        runtime.stageBufferedOutput(
+                            destination1: destination1,
+                            destination2: destination2,
+                            frames: frames
+                        )
+                    }
 
-            for (index, buffer) in sharedStagedOutputBuffers.enumerated() {
-                let writtenFrames = buffer.write(from: stagedOutputScratchBuffers[index], count: UInt32(frames))
-                peakStagedOutputRingOccupancyFrames.storeMax(UInt64(buffer.availableRead()))
-                if writtenFrames < UInt32(frames) {
-                    recordDroppedFrames(UInt32(frames) - writtenFrames)
+                    for (index, ring) in group.rings.enumerated() {
+                        let writtenFrames = ring.write(from: group.scratchBuffers[index], count: requestedFrames)
+                        peakStagedOutputRingOccupancyFrames.storeMax(UInt64(ring.availableRead()))
+                        if writtenFrames < requestedFrames {
+                            recordDroppedFrames(requestedFrames - writtenFrames)
+                        }
+                    }
+                    didWork = true
+                }
+
+                if didWork {
+                    signalBufferedWorkersWaitingForOutputSpace()
+                } else {
+                    stagedOutputWakeup.wait()
                 }
             }
-            signalBufferedWorkersWaitingForOutputSpace()
         }
     }
 
     func drainStagedOutput(into outputBuffers: UnsafeMutableAudioBufferListPointer, frameCount: Int) {
-        guard !sharedStagedOutputBuffers.isEmpty else { return }
+        guard !stagedOutputGroups.isEmpty else { return }
         let requestedFrames = UInt32(frameCount)
-        let prerollFrames = UInt32(max(stagedOutputPrerollFrames, frameCount * 2))
-        let minAvailable = sharedStagedOutputBuffers.reduce(UInt32.max) { partialResult, buffer in
-            min(partialResult, buffer.availableRead())
-        }
 
-        if !stagedOutputPrimed {
-            guard minAvailable >= prerollFrames else {
-                return
+        for group in stagedOutputGroups {
+            let prerollFrames = UInt32(max(group.prerollFrames, frameCount * 2))
+            let minAvailable = group.rings.reduce(UInt32.max) { partialResult, ring in
+                min(partialResult, ring.availableRead())
             }
-            stagedOutputPrimed = true
-        }
 
-        guard minAvailable >= requestedFrames else {
-            stagedOutputPrimed = false
-            recordDroppedFrames(requestedFrames - minAvailable)
-            return
-        }
+            if !group.isPrimed {
+                guard minAvailable >= prerollFrames else {
+                    continue
+                }
+                group.isPrimed = true
+            }
 
-        var droppedFrames: UInt32 = 0
-        for index in 0..<min(outputBuffers.count, sharedStagedOutputBuffers.count) {
-            guard let destination = outputBuffers[index].mData?.assumingMemoryBound(to: Float.self) else {
+            guard minAvailable >= requestedFrames else {
+                group.isPrimed = false
+                recordDroppedFrames(requestedFrames - minAvailable)
                 continue
             }
-            let readFrames = sharedStagedOutputBuffers[index].read(into: destination, count: requestedFrames)
-            peakStagedOutputRingOccupancyFrames.storeMax(UInt64(sharedStagedOutputBuffers[index].availableRead()))
-            if readFrames < requestedFrames {
-                droppedFrames = max(droppedFrames, requestedFrames - readFrames)
-                destination.advanced(by: Int(readFrames)).update(repeating: 0, count: frameCount - Int(readFrames))
+
+            var droppedFrames: UInt32 = 0
+            for (ringIndex, channelOffset) in group.outputChannelOffsets.enumerated() {
+                guard channelOffset >= 0,
+                      channelOffset < outputBuffers.count,
+                      let destination = outputBuffers[channelOffset].mData?.assumingMemoryBound(to: Float.self) else {
+                    continue
+                }
+                let readFrames = group.rings[ringIndex].read(into: destination, count: requestedFrames)
+                peakStagedOutputRingOccupancyFrames.storeMax(UInt64(group.rings[ringIndex].availableRead()))
+                if readFrames < requestedFrames {
+                    droppedFrames = max(droppedFrames, requestedFrames - readFrames)
+                    destination.advanced(by: Int(readFrames)).update(repeating: 0, count: frameCount - Int(readFrames))
+                }
             }
-        }
 
-        if droppedFrames > 0 {
-            stagedOutputPrimed = false
-            recordDroppedFrames(droppedFrames)
-        }
-    }
-
-    func maxNonRealtimeProcessingFrames() -> Int {
-        var maxFrames = 0
-        for runtime in bufferedTrackRuntimes {
-            maxFrames = max(maxFrames, runtime.processingFrames)
-        }
-        for runtime in broadcastTrackRuntimes {
-            maxFrames = max(maxFrames, runtime.processingFrames)
-        }
-        return maxFrames
-    }
-
-    func canStageNonRealtimeOutput(frames: Int) -> Bool {
-        for runtime in bufferedTrackRuntimes where !runtime.hasBufferedOutput(frames: frames) {
-            return false
-        }
-        for runtime in broadcastTrackRuntimes where !runtime.hasBufferedOutput(frames: frames) {
-            return false
-        }
-        return !bufferedTrackRuntimes.isEmpty || !broadcastTrackRuntimes.isEmpty
-    }
-
-    func stageNonRealtimeOutput(
-        into stagedOutputBuffers: [UnsafeMutablePointer<Float>],
-        frames: Int
-    ) {
-        for runtime in bufferedTrackRuntimes {
-            runtime.stageBufferedOutput(into: stagedOutputBuffers, frames: frames)
-        }
-        for runtime in broadcastTrackRuntimes {
-            runtime.stageBufferedOutput(into: stagedOutputBuffers, frames: frames)
+            if droppedFrames > 0 {
+                group.isPrimed = false
+                recordDroppedFrames(droppedFrames)
+            }
         }
     }
 
@@ -1263,14 +1341,23 @@ private extension MultiTrackAudioHostController {
 
     func suggestedWorkerShardCount(for latencyClass: TrackLatencyClass, trackCount: Int) -> Int {
         guard trackCount > 0 else { return 0 }
-        let performanceCores = max(1, estimatedPerformanceCoreCount())
+        // Leave at least one performance core for Core Audio I/O and the staged output thread,
+        // and split the remaining P-core budget across buffered and broadcast shards so total
+        // worker threads do not oversubscribe performance cores.
+        let totalBudget = max(1, estimatedPerformanceCoreCount() - 1)
+        let hasBuffered = !bufferedTrackRuntimes.isEmpty
+        let hasBroadcast = !broadcastTrackRuntimes.isEmpty
+
         switch latencyClass {
         case .realtime:
             return 0
         case .buffered:
-            return min(trackCount, max(1, performanceCores - (broadcastTrackRuntimes.isEmpty ? 0 : 1)))
+            let broadcastReserve = hasBroadcast ? max(1, min(broadcastTrackRuntimes.count, totalBudget / 3)) : 0
+            let bufferedBudget = max(1, totalBudget - broadcastReserve)
+            return min(trackCount, bufferedBudget)
         case .broadcast:
-            return min(trackCount, max(1, performanceCores / 2))
+            let broadcastBudget = hasBuffered ? max(1, totalBudget / 3) : totalBudget
+            return min(trackCount, broadcastBudget)
         }
     }
 

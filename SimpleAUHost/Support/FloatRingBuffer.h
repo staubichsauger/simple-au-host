@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdatomic.h>
+#include <os/workgroup.h>
 
 typedef struct SAHFloatRingBuffer {
     float *storage;
@@ -30,3 +31,11 @@ uint64_t SAHAtomicCounterExchange(SAHAtomicCounter *counter, uint64_t value);
 void SAHAtomicCounterIncrement(SAHAtomicCounter *counter);
 void SAHAtomicCounterAdd(SAHAtomicCounter *counter, uint64_t amount);
 void SAHAtomicCounterStoreMax(SAHAtomicCounter *counter, uint64_t candidate);
+
+typedef struct SAHWorkgroupToken {
+    os_workgroup_join_token_s token;
+    bool joined;
+} SAHWorkgroupToken;
+
+bool SAHWorkgroupJoin(void *workgroup, SAHWorkgroupToken *outToken);
+void SAHWorkgroupLeave(void *workgroup, SAHWorkgroupToken *token);

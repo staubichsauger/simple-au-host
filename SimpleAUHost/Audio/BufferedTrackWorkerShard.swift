@@ -144,7 +144,7 @@ extension MultiTrackAudioHostController {
             }
         }
 
-        func startWorker(affinityTag: Int32?) {
+        func startWorker(workgroup: os_workgroup_t?) {
             shouldRunFlag.store(1)
             waitingForOutputSpaceFlag.reset()
             let exitGroup = self.exitGroup
@@ -154,7 +154,7 @@ extension MultiTrackAudioHostController {
                 defer {
                     exitGroup.leave()
                 }
-                self?.workerLoop(affinityTag: affinityTag)
+                self?.workerLoop(workgroup: workgroup)
             }
             workerThread.name = "SimpleAUHost.TrackShard.\(latencyClass.rawValue).\(id)"
             workerThread.qualityOfService = .userInteractive
@@ -210,13 +210,15 @@ extension MultiTrackAudioHostController {
             shouldRunFlag.load() != 0
         }
 
-        private func workerLoop(affinityTag: Int32?) {
+        private func workerLoop(workgroup: os_workgroup_t?) {
             guard processingFrames > 0 else { return }
             promoteCurrentThreadToAudioWorkerQoS(QOS_CLASS_USER_INTERACTIVE)
-            if let affinityTag {
-                bestEffortSetCurrentThreadAffinity(tag: affinityTag)
+            withAudioWorkgroup(workgroup) {
+                runWorkerLoop()
             }
+        }
 
+        private func runWorkerLoop() {
             let frames = UInt32(processingFrames)
             var windowStart = currentUptimeNanoseconds()
             var windowWakeups: UInt64 = 0

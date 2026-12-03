@@ -272,19 +272,11 @@ extension MultiTrackAudioHostController {
         }
 
         func stageBufferedOutput(
-            into stagedOutputBuffers: [UnsafeMutablePointer<Float>],
+            destination1: UnsafeMutablePointer<Float>,
+            destination2: UnsafeMutablePointer<Float>?,
             frames: Int
         ) {
             guard configuration.isEnabled, configuration.latencyClass != .realtime else { return }
-            let outputChannelOffset = configuration.outputStartChannel - 1
-            guard outputChannelOffset >= 0, outputChannelOffset < stagedOutputBuffers.count else { return }
-            let destination1 = stagedOutputBuffers[outputChannelOffset]
-            let destination2: UnsafeMutablePointer<Float>? = if configuration.channelCount == 2,
-                outputChannelOffset + 1 < stagedOutputBuffers.count {
-                stagedOutputBuffers[outputChannelOffset + 1]
-            } else {
-                nil
-            }
             drainBufferedOutput(frames: frames, destination1: destination1, destination2: destination2)
         }
 
