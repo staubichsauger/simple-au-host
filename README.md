@@ -134,7 +134,7 @@ For recognized Waves Tune Real-Time instances, SimpleAUHost controls:
 
 Selecting a song, applying a staged key, or changing a tuning-strength preset updates the relevant plugin parameters directly. The workflow does not depend on scenes or serialized plugin snapshots.
 
-SimpleAUHost also contains equivalent integration for [Simple Live Tune](https://github.com/staubichsauger/simple-live-tune), including bypass, key, scale, retune-speed, and note-transition control. Simple Live Tune is still in development and has not been released yet. Its integration is present for development and testing, but the plugin is not currently available as an end-user download.
+SimpleAUHost also contains equivalent integration for [Simple Live Tune](https://github.com/staubichsauger/simple-live-tune), including bypass, key, scale, retune-speed, and note-transition control. Simple Live Tune is a free plugin; install it from its [GitHub releases](https://github.com/staubichsauger/simple-live-tune/releases).
 
 Waves and Waves Tune Real-Time are trademarks of Waves Audio Ltd. SimpleAUHost is an independent project and is not affiliated with, sponsored by, or endorsed by Waves Audio Ltd.
 

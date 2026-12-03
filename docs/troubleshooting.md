@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with the latest status text and warnings on **Show**. When audio is unstable, enable **Show Diagnostics** and reproduce the issue with safe monitoring levels.
+Start with the latest status text and warnings on **Show**. When audio is unstable, turn on **Live** in Show's Diagnostics section and reproduce the issue with safe monitoring levels.
 
 ## The app will not open
 
@@ -43,7 +43,7 @@ If the original interface is no longer available:
 
 ## No interface or wrong channel count
 
-- Use **Setup > Refresh Devices**.
+- Use the rescan icon next to **Setup > Interface**.
 - Check the interface in **Audio MIDI Setup**.
 - Confirm its current input/output channel configuration and sample rate.
 - Quit other software that may be reconfiguring or exclusively holding the interface.
@@ -55,7 +55,7 @@ Reduce the problem to a plain route:
 
 1. Stop the engine.
 2. Enable one track only.
-3. Remove or set its inserts to Empty.
+3. Remove its inserts or set them to **None**.
 4. Confirm the input and output channel.
 5. Start and test at a low level.
 
@@ -116,7 +116,7 @@ Other pitch-correction plugins can run in Rack but are not controlled by the cen
 
 ## A staged key will not apply
 
-Apply is disabled when Staged already equals Applied. Choose a different key or scale first.
+Apply is disabled when the staged key already equals the applied key; the key readout then shows a single key instead of **Applied → Staged**. Choose a different key or scale first.
 
 If the app changes state but no live plugin changes, start the engine and confirm recognized tuner instances are running. Offline changes are saved and applied when the engine starts.
 
@@ -172,9 +172,9 @@ Quit the conflicting process or app, then reopen SimpleAUHost.
 
 ## Unsaved changes or unexpected Save As
 
-An asterisk after the show name means there are unsaved changes.
+A dot after the show name in the top bar means there are unsaved changes.
 
-If **Save** opens a file dialog for a show that was loaded at startup, it was probably opened as a protected template. This is intentional: save an event-specific copy, or disable **Open selected show as template** in Setup if overwriting the source should be allowed.
+If **Save** opens a file dialog for a show that was loaded at startup, it was probably opened as a protected template. This is intentional: save an event-specific copy, or disable **Open as template** in Setup if overwriting the source should be allowed.
 
 ## Collecting useful information for a bug report
 

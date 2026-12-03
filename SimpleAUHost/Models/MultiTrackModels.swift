@@ -168,6 +168,9 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
     var layout: TrackChannelLayout
     var inputStartChannel: Int
     var outputStartChannel: Int
+    /// False when no conflict-free output was available; `outputStartChannel` is then meaningless
+    /// and the track cannot run until an output is chosen.
+    var isOutputAssigned: Bool
     var latencyClass: TrackLatencyClass
     var tuneStrength: TuneStrengthPreset
     var plugins: [PluginInsert]
@@ -179,6 +182,7 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         case layout
         case inputStartChannel
         case outputStartChannel
+        case isOutputAssigned
         case latencyClass
         case tuneStrength
         case plugins
@@ -191,6 +195,7 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         layout: TrackChannelLayout,
         inputStartChannel: Int = 1,
         outputStartChannel: Int = 1,
+        isOutputAssigned: Bool = true,
         latencyClass: TrackLatencyClass = .realtime,
         tuneStrength: TuneStrengthPreset = .standard,
         plugins: [PluginInsert] = [],
@@ -201,6 +206,7 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         self.layout = layout
         self.inputStartChannel = inputStartChannel
         self.outputStartChannel = outputStartChannel
+        self.isOutputAssigned = isOutputAssigned
         self.latencyClass = latencyClass
         self.tuneStrength = tuneStrength
         self.plugins = plugins
@@ -214,6 +220,7 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         layout = try container.decode(TrackChannelLayout.self, forKey: .layout)
         inputStartChannel = try container.decode(Int.self, forKey: .inputStartChannel)
         outputStartChannel = try container.decode(Int.self, forKey: .outputStartChannel)
+        isOutputAssigned = try container.decodeIfPresent(Bool.self, forKey: .isOutputAssigned) ?? true
         latencyClass = try container.decode(TrackLatencyClass.self, forKey: .latencyClass)
         tuneStrength = try container.decodeIfPresent(TuneStrengthPreset.self, forKey: .tuneStrength) ?? .standard
         plugins = try container.decode([PluginInsert].self, forKey: .plugins)
@@ -227,6 +234,7 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         try container.encode(layout, forKey: .layout)
         try container.encode(inputStartChannel, forKey: .inputStartChannel)
         try container.encode(outputStartChannel, forKey: .outputStartChannel)
+        try container.encode(isOutputAssigned, forKey: .isOutputAssigned)
         try container.encode(latencyClass, forKey: .latencyClass)
         try container.encode(tuneStrength, forKey: .tuneStrength)
         try container.encode(plugins, forKey: .plugins)

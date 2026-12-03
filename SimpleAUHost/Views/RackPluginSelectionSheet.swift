@@ -21,81 +21,90 @@ struct RackPluginSelectionSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title)
-                .font(.system(size: 20, weight: .black, design: .rounded))
-                .foregroundStyle(StudioTheme.strongText)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(StudioTheme.mutedText)
+                TextField("Search \(plugins.count) plugins", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                    .onSubmit {
+                        if let first = filteredPlugins.first {
+                            onSelect(first.id)
+                            dismiss()
+                        }
+                    }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
 
-            TextField("Search plugins", text: $searchText)
-                .textFieldStyle(.roundedBorder)
+            Hairline()
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    pluginChoiceRow(
-                        title: emptyTitle,
-                        isSelected: currentPluginID == nil
-                    ) {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    pluginChoiceRow(title: emptyTitle, isSelected: currentPluginID == nil, isPlaceholder: true) {
                         onSelect(nil)
                         dismiss()
                     }
 
                     ForEach(filteredPlugins) { plugin in
-                        pluginChoiceRow(
-                            title: plugin.name,
-                            isSelected: currentPluginID == plugin.id
-                        ) {
+                        pluginChoiceRow(title: plugin.name, isSelected: currentPluginID == plugin.id) {
                             onSelect(plugin.id)
                             dismiss()
                         }
                     }
+
+                    if filteredPlugins.isEmpty {
+                        Text("No matches")
+                            .font(.system(size: 12))
+                            .foregroundStyle(StudioTheme.mutedText)
+                            .padding(10)
+                    }
                 }
-                .padding(.vertical, 2)
+                .padding(6)
             }
+
+            Hairline()
 
             HStack {
                 Text(filteredPlugins.count == 1 ? "1 plugin" : "\(filteredPlugins.count) plugins")
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundStyle(StudioTheme.mutedText)
-
                 Spacer()
-
-                Button("Close") {
+                Button("Cancel") {
                     dismiss()
                 }
                 .buttonStyle(StudioSecondaryButtonStyle())
+                .keyboardShortcut(.cancelAction)
             }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
         }
-        .padding(20)
-        .frame(minWidth: 520, minHeight: 520)
-        .background(StudioTheme.panelFill)
+        .frame(minWidth: 460, minHeight: 480)
+        .background(StudioTheme.surface)
     }
 
     private func pluginChoiceRow(
         title: String,
         isSelected: Bool,
+        isPlaceholder: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.mutedText)
-
+            HStack(spacing: 10) {
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(StudioTheme.strongText)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isPlaceholder ? StudioTheme.mutedText : StudioTheme.strongText)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(StudioTheme.accent)
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? StudioTheme.accent.opacity(0.16) : Color.white.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(isSelected ? StudioTheme.accent.opacity(0.4) : Color.white.opacity(0.06), lineWidth: 1)
-            )
+            .padding(.horizontal, 10)
+            .frame(height: 30)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioRowButtonStyle(isSelected: isSelected))
     }
 }

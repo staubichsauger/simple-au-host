@@ -3,193 +3,146 @@ import SwiftUI
 struct ShowTabView: View {
     @ObservedObject var viewModel: MultiTrackViewModel
     @Binding var showsDiagnostics: Bool
-    let requestCreateNewSession: () -> Void
-    let openSessionPanel: () -> Void
-    let saveSessionAs: () -> Bool
     let requestSessionLoad: (URL) -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                showSessionAndListPanel
-                showStatusPanel
-                diagnosticsPanel
+        HStack(alignment: .top, spacing: 0) {
+            ScrollView {
+                StudioSection("Shows") {
+                    SavedShowsList(viewModel: viewModel, requestSessionLoad: requestSessionLoad)
+                }
+                .padding(StudioTheme.gutter)
             }
-            .padding(.bottom, 8)
+            .frame(minWidth: 300, idealWidth: 380, maxWidth: 440)
+
+            Hairline(axis: .vertical)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    statusSection
+                    diagnosticsSection
+                }
+                .padding(StudioTheme.gutter)
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
-    private var showSessionAndListPanel: some View {
-        StudioPanel("Show") {
-            HStack(alignment: .top, spacing: 16) {
-                VStack(spacing: 8) {
-                    newShowButton
-                    openShowButton
-                    saveShowButton
-                    saveAsShowButton
-                }
-                .frame(width: 120)
+    private var issues: [String] {
+        viewModel.sessionWarnings + viewModel.invalidTrackMessages + viewModel.latencyBufferValidationMessages
+    }
 
-                Divider()
+    private var statusSection: some View {
+        StudioSection("Status") {
+            VStack(alignment: .leading, spacing: 0) {
+                StudioReadout(label: "Engine", value: viewModel.isRunning ? "Running" : viewModel.statusMessage.trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+                              tint: viewModel.isRunning ? StudioTheme.success : StudioTheme.strongText)
+                StudioReadout(label: "Tracks", value: "\(viewModel.tracks.filter(\.isEnabled).count) of \(viewModel.tracks.count) enabled")
 
-                VStack(alignment: .leading, spacing: 8) {
-                    StudioFieldLabel("Saved Shows")
-
-                    if viewModel.managedSessions.isEmpty {
-                        Text("No saved shows")
-                            .font(.caption)
-                            .foregroundStyle(StudioTheme.mutedText)
-                    } else {
-                        ForEach(viewModel.managedSessions) { session in
-                            managedSessionRow(session)
+                if !issues.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(issues, id: \.self) { message in
+                            Label(message, systemImage: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(StudioTheme.warning)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-        }
-    }
-
-    private var showStatusPanel: some View {
-        StudioPanel("Status") {
-            VStack(alignment: .leading, spacing: 14) {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    StudioMetricTile("Show", value: viewModel.currentSessionDisplayName)
-                    StudioMetricTile("Engine", value: viewModel.statusMessage)
-                    StudioMetricTile("Tracks", value: "\(viewModel.tracks.count)")
-                    StudioMetricTile("Enabled", value: "\(viewModel.tracks.filter(\.isEnabled).count)")
-                }
-
-                if !viewModel.sessionWarnings.isEmpty {
-                    warningList(viewModel.sessionWarnings)
-                }
-
-                if !viewModel.invalidTrackMessages.isEmpty {
-                    warningList(viewModel.invalidTrackMessages)
-                }
-
-                if !viewModel.latencyBufferValidationMessages.isEmpty {
-                    warningList(viewModel.latencyBufferValidationMessages)
+                    .padding(.top, 10)
                 }
             }
         }
     }
 
-    private var diagnosticsPanel: some View {
-        StudioPanel("Diagnostics") {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Toggle("Live Telemetry", isOn: $showsDiagnostics)
-                        .toggleStyle(.switch)
+    private var diagnosticsSection: some View {
+        StudioSection("Diagnostics") {
+            HStack(spacing: 4) {
+                Toggle("Live", isOn: $showsDiagnostics)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 11))
+                    .foregroundStyle(StudioTheme.secondaryText)
+                    .help("Publish live telemetry while the engine runs")
 
-                    Spacer()
-
-                    Button("Reset") {
-                        viewModel.resetDropoutCounters()
-                    }
-                    .buttonStyle(StudioSecondaryButtonStyle())
-                    .disabled(!viewModel.isRunning && viewModel.audioDropoutCount == 0 && viewModel.droppedFrameCount == 0)
+                Button {
+                    viewModel.resetDropoutCounters()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
                 }
-
-                if showsDiagnostics {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        StudioMetricTile("Dropouts", value: "\(viewModel.audioDropoutCount)", tint: viewModel.audioDropoutCount > 0 ? StudioTheme.warning : StudioTheme.strongText)
-                        StudioMetricTile("Dropped Frames", value: "\(viewModel.droppedFrameCount)")
-                        StudioMetricTile("Callbacks", value: viewModel.telemetrySummary)
-                        StudioMetricTile("Ring", value: viewModel.ringTelemetrySummary)
-                        StudioMetricTile("Workers", value: viewModel.workerTelemetrySummary)
-                        StudioMetricTile("Realtime", value: viewModel.realtimeTelemetrySummary)
-                        StudioMetricTile("Buffered", value: viewModel.bufferedTelemetrySummary)
-                        StudioMetricTile("Broadcast", value: viewModel.broadcastTelemetrySummary)
-                    }
-                }
+                .buttonStyle(StudioIconButtonStyle(size: 22))
+                .help("Reset Counters")
+                .disabled(!viewModel.isRunning && viewModel.audioDropoutCount == 0 && viewModel.droppedFrameCount == 0)
             }
-        }
-    }
-
-    private var newShowButton: some View {
-        Button {
-            requestCreateNewSession()
-        } label: {
-            Text("New").frame(maxWidth: .infinity)
-        }
-        .buttonStyle(StudioSecondaryButtonStyle())
-        .disabled(viewModel.isRunning)
-    }
-
-    private var openShowButton: some View {
-        Button {
-            openSessionPanel()
-        } label: {
-            Text("Open").frame(maxWidth: .infinity)
-        }
-        .buttonStyle(StudioSecondaryButtonStyle())
-        .disabled(viewModel.isRunning)
-    }
-
-    private var saveShowButton: some View {
-        Button {
-            Task {
-                if viewModel.hasStoredSessionFile {
-                    do {
-                        try await viewModel.saveSessionAsync()
-                    } catch {
-                        viewModel.statusMessage = error.localizedDescription
-                    }
-                } else {
-                    _ = saveSessionAs()
+        } content: {
+            if showsDiagnostics {
+                VStack(alignment: .leading, spacing: 0) {
+                    StudioReadout(
+                        label: "Dropouts",
+                        value: "\(viewModel.audioDropoutCount)",
+                        tint: viewModel.audioDropoutCount > 0 ? StudioTheme.warning : StudioTheme.strongText
+                    )
+                    StudioReadout(label: "Dropped frames", value: "\(viewModel.droppedFrameCount)")
+                    StudioReadout(label: "Callbacks", value: viewModel.telemetrySummary)
+                    StudioReadout(label: "Ring", value: viewModel.ringTelemetrySummary)
+                    StudioReadout(label: "Workers", value: viewModel.workerTelemetrySummary)
+                    StudioReadout(label: "Realtime", value: viewModel.realtimeTelemetrySummary)
+                    StudioReadout(label: "Buffered", value: viewModel.bufferedTelemetrySummary)
+                    StudioReadout(label: "Broadcast", value: viewModel.broadcastTelemetrySummary)
                 }
-            }
-        } label: {
-            Text("Save").frame(maxWidth: .infinity)
-        }
-        .buttonStyle(StudioPrimaryButtonStyle())
-    }
-
-    private var saveAsShowButton: some View {
-        Button {
-            _ = saveSessionAs()
-        } label: {
-            Text("Save As").frame(maxWidth: .infinity)
-        }
-        .buttonStyle(StudioSecondaryButtonStyle())
-    }
-
-    private func managedSessionRow(_ session: ManagedSessionFile) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(session.displayName)
-                    .font(.system(size: 12, weight: .medium, design: .default))
-                    .foregroundStyle(StudioTheme.strongText)
-
-                Text(session.modifiedDateLabel)
-                    .font(.system(size: 10))
+            } else {
+                Text("Telemetry paused")
+                    .font(.system(size: 12))
                     .foregroundStyle(StudioTheme.mutedText)
             }
-
-            Spacer()
-
-            Button("Load") {
-                requestSessionLoad(session.url)
-            }
-            .buttonStyle(StudioSecondaryButtonStyle())
-            .disabled(viewModel.isRunning)
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.white.opacity(0.03))
-        )
+    }
+}
+
+/// Flat list of managed shows. A row click loads the show; the current show is marked.
+struct SavedShowsList: View {
+    @ObservedObject var viewModel: MultiTrackViewModel
+    let requestSessionLoad: (URL) -> Void
+
+    var body: some View {
+        if viewModel.managedSessions.isEmpty {
+            Text("Saved shows appear here")
+                .font(.system(size: 12))
+                .foregroundStyle(StudioTheme.mutedText)
+                .padding(.vertical, 6)
+        } else {
+            VStack(spacing: 1) {
+                ForEach(viewModel.managedSessions) { session in
+                    row(session)
+                }
+            }
+        }
     }
 
-    private func warningList(_ messages: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(messages, id: \.self) { message in
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(StudioTheme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func row(_ session: ManagedSessionFile) -> some View {
+        let isCurrent = viewModel.currentSessionURL?.standardizedFileURL == session.url.standardizedFileURL
+        return Button {
+            requestSessionLoad(session.url)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isCurrent ? "doc.fill" : "doc")
+                    .font(.system(size: 11))
+                    .foregroundStyle(isCurrent ? StudioTheme.accent : StudioTheme.mutedText)
+                    .frame(width: 14)
+                Text(session.displayName)
+                    .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
+                    .foregroundStyle(StudioTheme.strongText)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text(session.modifiedDateLabel)
+                    .font(.system(size: 11))
+                    .foregroundStyle(StudioTheme.mutedText)
+                    .lineLimit(1)
             }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
         }
+        .buttonStyle(StudioRowButtonStyle(isSelected: isCurrent))
+        .disabled(viewModel.isRunning)
+        .help(viewModel.isRunning ? "Stop the engine to load a show" : "Load \(session.displayName)")
     }
 }

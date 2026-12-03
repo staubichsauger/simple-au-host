@@ -31,18 +31,16 @@ struct MultiTrackView: View {
     }
 
     var body: some View {
-        StudioShell(
-            eyebrow: "",
-            title: "",
-            subtitle: ""
-        ) {
-            EmptyView()
-        } content: {
-            VStack(alignment: .leading, spacing: 18) {
-                workspaceTabs
-                workspaceBody
-            }
+        VStack(spacing: 0) {
+            topBar
+            Hairline()
+            workspaceBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .background(StudioTheme.background.ignoresSafeArea())
+        .tint(StudioTheme.accent)
+        .preferredColorScheme(.dark)
         .task {
             selectedTab = viewModel.launchesIntoPerformViewOnStartup ? .perform : .rack
             await viewModel.loadAsync()
@@ -128,99 +126,155 @@ struct MultiTrackView: View {
         .modifier(EngineStartFailureAlertModifier(viewModel: viewModel))
     }
 
-    private var workspaceTabs: some View {
-        HStack(spacing: 8) {
-            sessionTitleView
+    // MARK: Top bar
+
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 10) {
+                sessionTitleView
+                sessionFileActions
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             workspaceTabButtons
 
-            Spacer()
-
-            workspaceToolbarActions
+            HStack(spacing: 10) {
+                engineStatusView
+                if selectedTab == .rack {
+                    Button {
+                        showsEmbeddedPluginPane.toggle()
+                    } label: {
+                        Image(systemName: "sidebar.right")
+                    }
+                    .buttonStyle(StudioIconButtonStyle(isActive: showsEmbeddedPluginPane))
+                    .help(showsEmbeddedPluginPane ? "Hide Inspector" : "Show Inspector")
+                }
+                startStopButton
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.black.opacity(0.20))
-        .overlay(
-            Rectangle()
-                .fill(Color.white.opacity(0.05))
-                .frame(height: 1),
-            alignment: .bottom
-        )
+        // Leading inset clears the window's traffic-light buttons; the bar doubles as the title bar.
+        .padding(.leading, 78)
+        .padding(.trailing, 10)
+        .frame(height: 34)
     }
 
     private var sessionTitleView: some View {
-        Text(viewModel.currentSessionDisplayName)
-            .font(.system(size: 14, weight: .semibold, design: .default))
-            .foregroundStyle(StudioTheme.strongText)
-            .lineLimit(1)
+        HStack(spacing: 6) {
+            Text(viewModel.currentSessionName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(StudioTheme.strongText)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if viewModel.hasUnsavedChanges {
+                Circle()
+                    .fill(StudioTheme.secondaryText)
+                    .frame(width: 6, height: 6)
+                    .help("Unsaved changes")
+            }
+        }
+    }
+
+    private var sessionFileActions: some View {
+        HStack(spacing: 0) {
+            Button(action: requestCreateNewSession) {
+                Image(systemName: "doc.badge.plus")
+            }
+            .help("New Show (⌘N)")
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(viewModel.isRunning)
+
+            Button(action: openSessionPanel) {
+                Image(systemName: "folder")
+            }
+            .help("Open Show… (⌘O)")
+            .keyboardShortcut("o", modifiers: .command)
+            .disabled(viewModel.isRunning)
+
+            Button(action: saveCurrentSession) {
+                Image(systemName: "square.and.arrow.down")
+            }
+            .help("Save Show (⌘S)")
+            .keyboardShortcut("s", modifiers: .command)
+
+            Button {
+                _ = saveSessionAs()
+            } label: {
+                Image(systemName: "square.and.arrow.down.on.square")
+            }
+            .help("Save Show As… (⇧⌘S)")
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+        }
+        .buttonStyle(StudioIconButtonStyle())
     }
 
     private var workspaceTabButtons: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(MultiTrackWorkspaceTab.allCases) { tab in
                 workspaceTabButton(for: tab)
             }
         }
+        .fixedSize()
     }
 
     private func workspaceTabButton(for tab: MultiTrackWorkspaceTab) -> some View {
-        Button {
+        let isSelected = selectedTab == tab
+        return Button {
             selectedTab = tab
         } label: {
-            Text(tab.rawValue.uppercased())
-                .font(.system(size: 11, weight: .medium, design: .default))
-                .tracking(1.0)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(tabBackground(for: tab))
-                .foregroundStyle(tabForeground(for: tab))
+            Text(tab.rawValue)
+                .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? StudioTheme.strongText : StudioTheme.mutedText)
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(isSelected ? StudioTheme.accent : .clear)
+                        .frame(height: 2)
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    private func tabBackground(for tab: MultiTrackWorkspaceTab) -> some ShapeStyle {
-        selectedTab == tab ? Color.white.opacity(0.06) : Color.clear
-    }
-
-    private func tabForeground(for tab: MultiTrackWorkspaceTab) -> Color {
-        selectedTab == tab ? StudioTheme.accent : StudioTheme.mutedText
-    }
-
-    @ViewBuilder
-    private var workspaceToolbarActions: some View {
-        HStack(spacing: 12) {
-            if selectedTab == .rack {
-                Button {
-                    showsEmbeddedPluginPane.toggle()
-                } label: {
-                    Label("Inspector", systemImage: showsEmbeddedPluginPane ? "sidebar.right" : "rectangle.split.2x1")
-                }
-                .buttonStyle(StudioSecondaryButtonStyle())
-            }
-
-            startStopButton
+    private var engineStatusView: some View {
+        HStack(spacing: 6) {
+            StatusDot(color: engineStatusColor)
+            Text(viewModel.isRunning ? "Running" : viewModel.statusMessage.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                .font(.system(size: 11))
+                .foregroundStyle(StudioTheme.secondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
+        .frame(maxWidth: 240, alignment: .trailing)
+        .help(viewModel.statusMessage)
+    }
+
+    private var engineStatusColor: Color {
+        if viewModel.isRunning {
+            return viewModel.audioDropoutCount > 0 ? StudioTheme.warning : StudioTheme.success
+        }
+        return StudioTheme.mutedText
     }
 
     private var startStopButton: some View {
-        Group {
-            if viewModel.isRunning {
-                Button {
-                    viewModel.toggleStartStop()
-                } label: {
-                    Label("Stop", systemImage: "stop.fill")
-                }
-                .buttonStyle(StudioDestructiveButtonStyle())
-            } else {
-                Button {
-                    viewModel.toggleStartStop()
-                } label: {
-                    Label("Start", systemImage: "play.fill")
-                }
-                .buttonStyle(StudioSecondaryButtonStyle())
-                .disabled(viewModel.isBusy)
-            }
+        Button {
+            viewModel.toggleStartStop()
+        } label: {
+            Image(systemName: viewModel.isRunning ? "stop.fill" : "play.fill")
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 30, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
+                        .fill(viewModel.isRunning ? StudioTheme.danger.opacity(0.18) : StudioTheme.success.opacity(0.18))
+                )
+                .foregroundStyle(viewModel.isRunning ? StudioTheme.danger : StudioTheme.success)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(!viewModel.isRunning && viewModel.isBusy)
+        .opacity(!viewModel.isRunning && viewModel.isBusy ? 0.4 : 1)
+        .help(viewModel.isRunning ? "Stop Engine" : "Start Engine")
     }
 
     @ViewBuilder
@@ -229,9 +283,6 @@ struct MultiTrackView: View {
         case .perform:
             PerformTabView(
                 viewModel: viewModel,
-                requestCreateNewSession: requestCreateNewSession,
-                openSessionPanel: openSessionPanel,
-                saveSessionAs: saveSessionAs,
                 requestSessionLoad: { requestSessionLoad(from: $0) }
             )
         case .rack:
@@ -244,9 +295,6 @@ struct MultiTrackView: View {
             ShowTabView(
                 viewModel: viewModel,
                 showsDiagnostics: $showsDiagnostics,
-                requestCreateNewSession: requestCreateNewSession,
-                openSessionPanel: openSessionPanel,
-                saveSessionAs: saveSessionAs,
                 requestSessionLoad: { requestSessionLoad(from: $0) }
             )
         case .setup:
@@ -359,6 +407,20 @@ struct MultiTrackView: View {
             viewModel.statusMessage = error.localizedDescription
             presentErrorAlert(error)
             return false
+        }
+    }
+
+    private func saveCurrentSession() {
+        Task {
+            if viewModel.hasStoredSessionFile {
+                do {
+                    try await viewModel.saveSessionAsync()
+                } catch {
+                    viewModel.statusMessage = error.localizedDescription
+                }
+            } else {
+                _ = saveSessionAs()
+            }
         }
     }
 

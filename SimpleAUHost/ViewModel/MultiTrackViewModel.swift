@@ -482,12 +482,9 @@ final class MultiTrackViewModel: ObservableObject {
         return "\(index + 1). Empty insert"
     }
 
-    func addMonoTrack() {
-        addTrack(layout: .mono)
-    }
-
-    func addStereoTrack() {
-        addTrack(layout: .stereo)
+    /// Adds a track that inherits the last track's channel layout; layout stays switchable per track.
+    func addTrack() {
+        addTrack(layout: tracks.last?.layout ?? .mono)
     }
 
     func removeTrack(id: UUID) {
@@ -510,7 +507,7 @@ final class MultiTrackViewModel: ObservableObject {
     }
 
     func availableOutputStartChannels(for track: MultiTrackTrackConfiguration) -> [Int] {
-        guard let selectedOutputDevice else { return [track.outputStartChannel] }
+        guard let selectedOutputDevice else { return track.isOutputAssigned ? [track.outputStartChannel] : [] }
         let maxStart = max(1, selectedOutputDevice.outputChannelCount - track.channelCount + 1)
         let availableChannels = Array(1...maxStart).filter { candidate in
             outputChannelsAreAvailable(
@@ -518,7 +515,8 @@ final class MultiTrackViewModel: ObservableObject {
                 proposedStartChannel: candidate
             )
         }
-        return Array(Set(availableChannels + [track.outputStartChannel])).sorted()
+        let current = track.isOutputAssigned ? [track.outputStartChannel] : []
+        return Array(Set(availableChannels + current)).sorted()
     }
 
     func inputRoutingIsValid(for track: MultiTrackTrackConfiguration) -> Bool {
@@ -528,7 +526,7 @@ final class MultiTrackViewModel: ObservableObject {
     }
 
     func outputRoutingIsValid(for track: MultiTrackTrackConfiguration) -> Bool {
-        guard let selectedOutputDevice else { return false }
+        guard let selectedOutputDevice, track.isOutputAssigned else { return false }
         guard track.outputStartChannel >= 1,
               track.outputStartChannel + track.channelCount - 1 <= selectedOutputDevice.outputChannelCount else {
             return false
@@ -771,12 +769,25 @@ final class MultiTrackViewModel: ObservableObject {
 
     func addTrack(layout: TrackChannelLayout) {
         let trackNumber = tracks.count + 1
-        tracks.append(
-            MultiTrackTrackConfiguration(
-                name: layout == .mono ? "Track \(trackNumber)" : "Stereo \(trackNumber)",
-                layout: layout
-            )
+        var track = MultiTrackTrackConfiguration(
+            name: "Track \(trackNumber)",
+            layout: layout
         )
+        if let selectedOutputDevice {
+            if let start = MultiTrackValidation.firstFreeOutputStartChannel(
+                for: track,
+                tracks: tracks,
+                outputDevice: selectedOutputDevice
+            ) {
+                track.outputStartChannel = start
+            } else {
+                // No conflict-free output left: leave it empty and keep the track off so the
+                // engine can still start with the existing tracks.
+                track.isOutputAssigned = false
+                track.isEnabled = false
+            }
+        }
+        tracks.append(track)
         sanitizeTracks()
     }
 

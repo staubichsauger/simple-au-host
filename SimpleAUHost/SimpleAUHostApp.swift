@@ -14,6 +14,7 @@ struct SimpleAUHostApp: App {
                     appDelegate.closeCoordinator = closeCoordinator
                 }
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 860)
         .windowResizability(.automatic)
     }
