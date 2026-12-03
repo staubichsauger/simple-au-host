@@ -120,11 +120,12 @@ extension MultiTrackAudioHostController {
             stateLock.lock()
             shouldRun = true
             stateLock.unlock()
+            let exitGroup = self.exitGroup
             exitGroup.enter()
 
             let workerThread = Thread { [weak self] in
                 defer {
-                    self?.exitGroup.leave()
+                    exitGroup.leave()
                 }
                 self?.workerLoop(affinityTag: affinityTag)
             }

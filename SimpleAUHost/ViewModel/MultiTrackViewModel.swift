@@ -934,9 +934,10 @@ private extension MultiTrackViewModel {
         }
 
         trackPluginLatencyFrames = Dictionary(
-            uniqueKeysWithValues: controller.trackPluginLatencySnapshot().map { snapshot in
+            controller.trackPluginLatencySnapshot().map { snapshot in
                 (snapshot.trackID, snapshot.pluginLatencyFrames)
-            }
+            },
+            uniquingKeysWith: { _, latest in latest }
         )
     }
 

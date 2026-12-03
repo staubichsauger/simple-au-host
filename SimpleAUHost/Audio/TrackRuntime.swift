@@ -30,6 +30,7 @@ extension MultiTrackAudioHostController {
         private var intermediateScratch2: UnsafeMutablePointer<Float>?
         private var currentInputSource1: UnsafeMutablePointer<Float>?
         private var currentInputSource2: UnsafeMutablePointer<Float>?
+        private var currentInputFrameCount = 0
         private var bufferedOutputPrimed = false
         private var renderSampleTime: Double = 0
         private let audioDropoutCounter = AtomicCounter()
@@ -57,7 +58,6 @@ extension MultiTrackAudioHostController {
 
             try prepareBuffers(hardwareBufferSize: hardwareBufferSize)
 
-            var createdPlugins: [PluginRuntime] = []
             for (insert, plugin) in plugins {
                 let unit = try Self.createEffectUnit(
                     plugin: plugin,
@@ -66,19 +66,10 @@ extension MultiTrackAudioHostController {
                     maximumFrames: renderFrameCapacity,
                     owner: self
                 )
-                createdPlugins.append(PluginRuntime(insert: insert, plugin: plugin, unit: unit))
+                self.plugins.append(PluginRuntime(insert: insert, plugin: plugin, unit: unit))
             }
-            self.plugins = createdPlugins
 
-            do {
-                try applySerializedPluginStates()
-            } catch {
-                for pluginRuntime in createdPlugins {
-                    AudioUnitUninitialize(pluginRuntime.unit)
-                    AudioComponentInstanceDispose(pluginRuntime.unit)
-                }
-                throw error
-            }
+            try applySerializedPluginStates()
         }
 
         deinit {
@@ -221,12 +212,14 @@ extension MultiTrackAudioHostController {
             recordRenderDuration(currentUptimeNanoseconds() - renderStart)
 
             let outputChannelOffset = configuration.outputStartChannel - 1
+            guard outputChannelOffset >= 0, outputChannelOffset < outputBuffers.count else { return }
             if let destination = outputBuffers[outputChannelOffset].mData?.assumingMemoryBound(to: Float.self),
                let source = outputScratch1 {
                 destination.update(from: source, count: hardwareFrames)
             }
 
             if configuration.channelCount == 2,
+               outputChannelOffset + 1 < outputBuffers.count,
                let destination = outputBuffers[outputChannelOffset + 1].mData?.assumingMemoryBound(to: Float.self),
                let source = outputScratch2 {
                 destination.update(from: source, count: hardwareFrames)
@@ -266,18 +259,16 @@ extension MultiTrackAudioHostController {
             frames: Int
         ) {
             guard configuration.isEnabled, configuration.latencyClass != .realtime else { return }
-            drainBufferedOutput(frames: frames)
-
             let outputChannelOffset = configuration.outputStartChannel - 1
-            if outputChannelOffset < stagedOutputBuffers.count, let source = outputScratch1 {
-                stagedOutputBuffers[outputChannelOffset].update(from: source, count: frames)
+            guard outputChannelOffset >= 0, outputChannelOffset < stagedOutputBuffers.count else { return }
+            let destination1 = stagedOutputBuffers[outputChannelOffset]
+            let destination2: UnsafeMutablePointer<Float>? = if configuration.channelCount == 2,
+                outputChannelOffset + 1 < stagedOutputBuffers.count {
+                stagedOutputBuffers[outputChannelOffset + 1]
+            } else {
+                nil
             }
-
-            if configuration.channelCount == 2,
-               outputChannelOffset + 1 < stagedOutputBuffers.count,
-               let source = outputScratch2 {
-                stagedOutputBuffers[outputChannelOffset + 1].update(from: source, count: frames)
-            }
+            drainBufferedOutput(frames: frames, destination1: destination1, destination2: destination2)
         }
 
         private func prepareBuffers(hardwareBufferSize: Int) throws {
@@ -361,8 +352,11 @@ extension MultiTrackAudioHostController {
             }
         }
 
-        private func drainBufferedOutput(frames: Int) {
-            guard let outputScratch1 else { return }
+        private func drainBufferedOutput(
+            frames: Int,
+            destination1: UnsafeMutablePointer<Float>,
+            destination2: UnsafeMutablePointer<Float>?
+        ) {
             let prerollFrames = bufferedOutputPrerollFrames(stagingFrames: frames)
             let availableFrames1 = bufferedOutputRing1.availableRead()
             let availableFrames2 = configuration.channelCount == 1
@@ -372,7 +366,11 @@ extension MultiTrackAudioHostController {
 
             if !bufferedOutputPrimed {
                 guard availableFrames1 >= prerollFrames, availableFrames2 >= prerollFrames else {
-                    fillBufferedOutputScratchWithSilence(frames: frames)
+                    fillBufferedDestinationWithSilence(
+                        frames: frames,
+                        destination1: destination1,
+                        destination2: destination2
+                    )
                     return
                 }
                 bufferedOutputPrimed = true
@@ -380,22 +378,26 @@ extension MultiTrackAudioHostController {
             let requestedFrames = UInt32(frames)
             guard availableFrames >= requestedFrames else {
                 bufferedOutputPrimed = false
-                fillBufferedOutputScratchWithSilence(frames: frames)
+                fillBufferedDestinationWithSilence(
+                    frames: frames,
+                    destination1: destination1,
+                    destination2: destination2
+                )
                 recordDroppedFrames(requestedFrames - availableFrames)
                 return
             }
 
-            let receivedFrames1 = bufferedOutputRing1.read(into: outputScratch1, count: requestedFrames)
+            let receivedFrames1 = bufferedOutputRing1.read(into: destination1, count: requestedFrames)
             var droppedFrames = requestedFrames - receivedFrames1
             if Int(receivedFrames1) < frames {
-                outputScratch1.advanced(by: Int(receivedFrames1)).update(repeating: 0, count: frames - Int(receivedFrames1))
+                destination1.advanced(by: Int(receivedFrames1)).update(repeating: 0, count: frames - Int(receivedFrames1))
             }
 
-            if configuration.channelCount == 2, let outputScratch2 {
-                let receivedFrames2 = bufferedOutputRing2.read(into: outputScratch2, count: requestedFrames)
+            if configuration.channelCount == 2, let destination2 {
+                let receivedFrames2 = bufferedOutputRing2.read(into: destination2, count: requestedFrames)
                 droppedFrames = max(droppedFrames, requestedFrames - receivedFrames2)
                 if Int(receivedFrames2) < frames {
-                    outputScratch2.advanced(by: Int(receivedFrames2)).update(repeating: 0, count: frames - Int(receivedFrames2))
+                    destination2.advanced(by: Int(receivedFrames2)).update(repeating: 0, count: frames - Int(receivedFrames2))
                 }
             }
 
@@ -412,11 +414,14 @@ extension MultiTrackAudioHostController {
             return UInt32(max(processingPrerollFrames, stagingFrames * 2))
         }
 
-        private func fillBufferedOutputScratchWithSilence(frames: Int) {
-            guard let outputScratch1 else { return }
-            clearAudioBuffer(outputScratch1, frameCount: frames)
-            if configuration.channelCount == 2, let outputScratch2 {
-                clearAudioBuffer(outputScratch2, frameCount: frames)
+        private func fillBufferedDestinationWithSilence(
+            frames: Int,
+            destination1: UnsafeMutablePointer<Float>,
+            destination2: UnsafeMutablePointer<Float>?
+        ) {
+            clearAudioBuffer(destination1, frameCount: frames)
+            if let destination2 {
+                clearAudioBuffer(destination2, frameCount: frames)
             }
         }
 
@@ -447,6 +452,7 @@ extension MultiTrackAudioHostController {
             for (index, plugin) in plugins.enumerated() {
                 currentInputSource1 = source1
                 currentInputSource2 = source2
+                currentInputFrameCount = frameCount
 
                 if let wetBufferList {
                     wetBufferList[0].mData = UnsafeMutableRawPointer(destination1)
@@ -474,6 +480,7 @@ extension MultiTrackAudioHostController {
                 if status != noErr {
                     currentInputSource1 = nil
                     currentInputSource2 = nil
+                    currentInputFrameCount = 0
                     renderSampleTime += Double(frameCount)
                     recordDroppedFrames(UInt32(frameCount))
                     outputScratch1.update(from: input1, count: frameCount)
@@ -498,6 +505,7 @@ extension MultiTrackAudioHostController {
 
             currentInputSource1 = nil
             currentInputSource2 = nil
+            currentInputFrameCount = 0
             if destination1 != outputScratch1 {
                 outputScratch1.update(from: destination1, count: frameCount)
             }
@@ -614,19 +622,31 @@ extension MultiTrackAudioHostController {
 
             let bufferList = UnsafeMutableAudioBufferListPointer(ioData)
             let frames = Int(frameCount)
+            guard frames >= 0, frames <= currentInputFrameCount else {
+                return kAudioUnitErr_TooManyFramesToProcess
+            }
+            guard !bufferList.isEmpty else { return noErr }
 
-            if let currentInputSource1,
-               let destination = bufferList[0].mData?.assumingMemoryBound(to: Float.self) {
-                destination.update(from: currentInputSource1, count: frames)
-                bufferList[0].mDataByteSize = UInt32(frames * MemoryLayout<Float>.size)
+            let byteSize = UInt32(frames * MemoryLayout<Float>.size)
+
+            if let currentInputSource1 {
+                if let destination = bufferList[0].mData?.assumingMemoryBound(to: Float.self) {
+                    destination.update(from: currentInputSource1, count: frames)
+                } else {
+                    bufferList[0].mData = UnsafeMutableRawPointer(currentInputSource1)
+                }
+                bufferList[0].mDataByteSize = byteSize
             }
 
             if configuration.channelCount == 2,
                let currentInputSource2,
-               bufferList.count > 1,
-               let destination = bufferList[1].mData?.assumingMemoryBound(to: Float.self) {
-                destination.update(from: currentInputSource2, count: frames)
-                bufferList[1].mDataByteSize = UInt32(frames * MemoryLayout<Float>.size)
+               bufferList.count > 1 {
+                if let destination = bufferList[1].mData?.assumingMemoryBound(to: Float.self) {
+                    destination.update(from: currentInputSource2, count: frames)
+                } else {
+                    bufferList[1].mData = UnsafeMutableRawPointer(currentInputSource2)
+                }
+                bufferList[1].mDataByteSize = byteSize
             }
 
             return noErr
@@ -656,73 +676,78 @@ extension MultiTrackAudioHostController {
                 throw AudioHostError("Audio Unit instantiation returned no instance.")
             }
 
-            try ensurePlugin(createdUnit, supports: channelCount, pluginName: plugin.name)
+            do {
+                try ensurePlugin(createdUnit, supports: channelCount, pluginName: plugin.name)
 
-            var streamFormat = AudioStreamBasicDescription(
-                mSampleRate: sampleRate,
-                mFormatID: kAudioFormatLinearPCM,
-                mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
-                mBytesPerPacket: UInt32(MemoryLayout<Float>.size),
-                mFramesPerPacket: 1,
-                mBytesPerFrame: UInt32(MemoryLayout<Float>.size),
-                mChannelsPerFrame: UInt32(channelCount),
-                mBitsPerChannel: 32,
-                mReserved: 0
-            )
+                var streamFormat = AudioStreamBasicDescription(
+                    mSampleRate: sampleRate,
+                    mFormatID: kAudioFormatLinearPCM,
+                    mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+                    mBytesPerPacket: UInt32(MemoryLayout<Float>.size),
+                    mFramesPerPacket: 1,
+                    mBytesPerFrame: UInt32(MemoryLayout<Float>.size),
+                    mChannelsPerFrame: UInt32(channelCount),
+                    mBitsPerChannel: 32,
+                    mReserved: 0
+                )
 
-            var maxFrames = UInt32(maximumFrames)
-            var callback = AURenderCallbackStruct(
-                inputProc: effectInputCallback,
-                inputProcRefCon: Unmanaged.passUnretained(owner).toOpaque()
-            )
+                var maxFrames = UInt32(maximumFrames)
+                var callback = AURenderCallbackStruct(
+                    inputProc: effectInputCallback,
+                    inputProcRefCon: Unmanaged.passUnretained(owner).toOpaque()
+                )
 
-            try checkStatus(
-                AudioUnitSetProperty(
-                    createdUnit,
-                    kAudioUnitProperty_SetRenderCallback,
-                    kAudioUnitScope_Input,
-                    0,
-                    &callback,
-                    UInt32(MemoryLayout<AURenderCallbackStruct>.size)
-                ),
-                "Failed to install track Audio Unit input callback"
-            )
-            try checkStatus(
-                AudioUnitSetProperty(
-                    createdUnit,
-                    kAudioUnitProperty_StreamFormat,
-                    kAudioUnitScope_Input,
-                    0,
-                    &streamFormat,
-                    UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-                ),
-                "Failed to set track Audio Unit input format"
-            )
-            try checkStatus(
-                AudioUnitSetProperty(
-                    createdUnit,
-                    kAudioUnitProperty_StreamFormat,
-                    kAudioUnitScope_Output,
-                    0,
-                    &streamFormat,
-                    UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-                ),
-                "Failed to set track Audio Unit output format"
-            )
-            try checkStatus(
-                AudioUnitSetProperty(
-                    createdUnit,
-                    kAudioUnitProperty_MaximumFramesPerSlice,
-                    kAudioUnitScope_Global,
-                    0,
-                    &maxFrames,
-                    UInt32(MemoryLayout<UInt32>.size)
-                ),
-                "Failed to set track Audio Unit maximum frames per slice"
-            )
-            try checkStatus(AudioUnitInitialize(createdUnit), "Failed to initialize track Audio Unit")
+                try checkStatus(
+                    AudioUnitSetProperty(
+                        createdUnit,
+                        kAudioUnitProperty_SetRenderCallback,
+                        kAudioUnitScope_Input,
+                        0,
+                        &callback,
+                        UInt32(MemoryLayout<AURenderCallbackStruct>.size)
+                    ),
+                    "Failed to install track Audio Unit input callback"
+                )
+                try checkStatus(
+                    AudioUnitSetProperty(
+                        createdUnit,
+                        kAudioUnitProperty_StreamFormat,
+                        kAudioUnitScope_Input,
+                        0,
+                        &streamFormat,
+                        UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+                    ),
+                    "Failed to set track Audio Unit input format"
+                )
+                try checkStatus(
+                    AudioUnitSetProperty(
+                        createdUnit,
+                        kAudioUnitProperty_StreamFormat,
+                        kAudioUnitScope_Output,
+                        0,
+                        &streamFormat,
+                        UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+                    ),
+                    "Failed to set track Audio Unit output format"
+                )
+                try checkStatus(
+                    AudioUnitSetProperty(
+                        createdUnit,
+                        kAudioUnitProperty_MaximumFramesPerSlice,
+                        kAudioUnitScope_Global,
+                        0,
+                        &maxFrames,
+                        UInt32(MemoryLayout<UInt32>.size)
+                    ),
+                    "Failed to set track Audio Unit maximum frames per slice"
+                )
+                try checkStatus(AudioUnitInitialize(createdUnit), "Failed to initialize track Audio Unit")
 
-            return createdUnit
+                return createdUnit
+            } catch {
+                AudioComponentInstanceDispose(createdUnit)
+                throw error
+            }
         }
 
         private static func latencyFrames(for unit: AudioUnit, sampleRate: Double) -> Int {

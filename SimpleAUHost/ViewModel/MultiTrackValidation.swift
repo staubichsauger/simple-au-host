@@ -21,6 +21,10 @@ enum MultiTrackValidation {
         for latencyClass: TrackLatencyClass,
         hardwareBufferSize: Int
     ) -> String? {
+        guard hardwareBufferSize > 0 else {
+            return "Select a valid hardware buffer size first."
+        }
+
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let value = Int(trimmed) else {
             return "\(latencyClass.title) internal buffer must be numeric."
@@ -79,14 +83,14 @@ enum MultiTrackValidation {
             return "Every enabled track needs a name."
         }
 
-        let requiredInputChannels = track.inputStartChannel + track.channelCount - 1
-        guard requiredInputChannels <= inputDevice.inputChannelCount else {
-            return "\(track.name) exceeds the selected input interface channel count."
+        guard track.inputStartChannel >= 1,
+              track.inputStartChannel <= inputDevice.inputChannelCount - track.channelCount + 1 else {
+            return "\(track.name) has an invalid input channel range for the selected interface."
         }
 
-        let requiredOutputChannels = track.outputStartChannel + track.channelCount - 1
-        guard requiredOutputChannels <= outputDevice.outputChannelCount else {
-            return "\(track.name) exceeds the selected output interface channel count."
+        guard track.outputStartChannel >= 1,
+              track.outputStartChannel <= outputDevice.outputChannelCount - track.channelCount + 1 else {
+            return "\(track.name) has an invalid output channel range for the selected interface."
         }
 
         for insert in track.plugins {

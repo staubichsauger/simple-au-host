@@ -979,11 +979,12 @@ private extension MultiTrackAudioHostController {
         stagedOutputStateLock.lock()
         shouldRunStagedOutputWorker = true
         stagedOutputStateLock.unlock()
-        stagedOutputExitGroup.enter()
+        let exitGroup = self.stagedOutputExitGroup
+        exitGroup.enter()
 
         let stagedOutputThread = Thread { [weak self] in
             defer {
-                self?.stagedOutputExitGroup.leave()
+                exitGroup.leave()
             }
             self?.stagedOutputWorkerLoop()
         }

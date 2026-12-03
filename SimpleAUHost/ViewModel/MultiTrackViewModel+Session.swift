@@ -234,13 +234,16 @@ extension MultiTrackViewModel {
             )
         }
         selectedOutputDeviceID = selectedInputDeviceID
-        selectedBufferSize = session.bufferSize
-        customBufferSizeText = String(session.bufferSize)
+        let normalizedBufferSize = session.bufferSize > 0
+            ? session.bufferSize
+            : (DefaultBufferSizes.preferredHardwareBufferSize(from: availableBufferSizes) ?? 64)
+        selectedBufferSize = normalizedBufferSize
+        customBufferSizeText = String(normalizedBufferSize)
         latencyBufferSettings = session.latencyBufferSettings
         sanitizeLatencyBufferSettings()
         tracks = session.tracks.isEmpty
             ? [MultiTrackTrackConfiguration(name: "Track 1", layout: .mono)]
-            : session.tracks
+            : deduplicatedTrackIDs(session.tracks)
 
         currentSessionURL = sourceURL
         currentSessionName = sourceURL.map(sessionDisplayName(for:)) ?? session.name
@@ -281,6 +284,42 @@ extension MultiTrackViewModel {
         }
 
         return nil
+    }
+
+    func deduplicatedTrackIDs(
+        _ tracks: [MultiTrackTrackConfiguration]
+    ) -> [MultiTrackTrackConfiguration] {
+        var seenTrackIDs = Set<UUID>()
+        var seenInsertIDs = Set<UUID>()
+
+        return tracks.map { track in
+            let trackID = seenTrackIDs.insert(track.id).inserted ? track.id : UUID()
+            let plugins = track.plugins.map { insert -> MultiTrackTrackConfiguration.PluginInsert in
+                let insertID = seenInsertIDs.insert(insert.id).inserted ? insert.id : UUID()
+                if insertID == insert.id {
+                    return insert
+                }
+                return MultiTrackTrackConfiguration.PluginInsert(
+                    id: insertID,
+                    pluginID: insert.pluginID,
+                    pluginStateData: insert.pluginStateData
+                )
+            }
+            if trackID == track.id && plugins == track.plugins {
+                return track
+            }
+            return MultiTrackTrackConfiguration(
+                id: trackID,
+                name: track.name,
+                layout: track.layout,
+                inputStartChannel: track.inputStartChannel,
+                outputStartChannel: track.outputStartChannel,
+                latencyClass: track.latencyClass,
+                tuneStrength: track.tuneStrength,
+                plugins: plugins,
+                isEnabled: track.isEnabled
+            )
+        }
     }
 
     func sanitizeLatencyBufferSettings() {
