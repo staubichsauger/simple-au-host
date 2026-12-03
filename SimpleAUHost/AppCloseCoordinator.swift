@@ -60,7 +60,7 @@ final class AppCloseCoordinator: NSObject, ObservableObject, NSWindowDelegate {
         alert.messageText = "Save changes before closing?"
         alert.informativeText = "The show \"\(handler.documentName())\" has unsaved changes."
         alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Ignore")
+        alert.addButton(withTitle: "Don't Save")
         alert.addButton(withTitle: "Cancel")
 
         switch alert.runModal() {

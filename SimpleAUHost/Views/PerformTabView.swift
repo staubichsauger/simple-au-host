@@ -63,11 +63,11 @@ struct PerformTabView: View {
 
     private var performEmptyState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("No Tune Tracks")
+            Text("No Tuner Tracks")
                 .font(.system(size: 16, weight: .semibold, design: .default))
                 .foregroundStyle(StudioTheme.strongText)
 
-            Text("Load Waves Tune Real-Time or Simple Live Tune on a track in Rack to create a perform card here.")
+            Text("Add a tuner plugin in Rack to control it here.")
                 .font(.system(size: 12, weight: .regular, design: .default))
                 .foregroundStyle(StudioTheme.mutedText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -131,10 +131,12 @@ struct PerformTabView: View {
             .controlSize(.small)
             .labelsHidden()
 
-            Text(viewModel.tuneStrengthParameterSummary(for: track))
-                .font(.system(size: 10, weight: .regular, design: .default))
-                .foregroundStyle(StudioTheme.mutedText)
-                .lineLimit(2)
+            if let summary = viewModel.tuneStrengthParameterSummary(for: track) {
+                Text(summary)
+                    .font(.system(size: 10, weight: .regular, design: .default))
+                    .foregroundStyle(StudioTheme.mutedText)
+                    .lineLimit(2)
+            }
         }
         .padding(10)
         .background(
@@ -149,16 +151,9 @@ struct PerformTabView: View {
 
     private var performTuningPane: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Tune Control")
-                    .font(.system(size: 14, weight: .semibold, design: .default))
-                    .foregroundStyle(StudioTheme.strongText)
-
-                Text("Global tune key staging and setlist control for the current show.")
-                    .font(.system(size: 11, weight: .regular, design: .default))
-                    .foregroundStyle(StudioTheme.mutedText)
-                    .lineLimit(2)
-            }
+            Text("Tune Control")
+                .font(.system(size: 14, weight: .semibold, design: .default))
+                .foregroundStyle(StudioTheme.strongText)
 
             ScrollView {
                 TuneControlPane(
@@ -216,7 +211,7 @@ struct PerformTabView: View {
         Button {
             requestCreateNewSession()
         } label: {
-            Text("New Show").frame(maxWidth: .infinity)
+            Text("New").frame(maxWidth: .infinity)
         }
         .buttonStyle(StudioSecondaryButtonStyle())
         .disabled(viewModel.isRunning)
@@ -226,7 +221,7 @@ struct PerformTabView: View {
         Button {
             openSessionPanel()
         } label: {
-            Text("Open Show").frame(maxWidth: .infinity)
+            Text("Open").frame(maxWidth: .infinity)
         }
         .buttonStyle(StudioSecondaryButtonStyle())
         .disabled(viewModel.isRunning)
@@ -261,10 +256,10 @@ struct PerformTabView: View {
     }
 
     private var managedSessionsPanel: some View {
-        StudioPanel("Managed Sessions", subtitle: "Quick-load shows from ~/Music/SAH/Sessions, newest first.") {
+        StudioPanel("Saved Shows") {
             VStack(alignment: .leading, spacing: 12) {
                 if viewModel.managedSessions.isEmpty {
-                    Text("No managed sessions have been saved yet.")
+                    Text("No saved shows")
                         .font(.caption)
                         .foregroundStyle(StudioTheme.mutedText)
                 } else {
@@ -303,16 +298,9 @@ struct PerformTabView: View {
         )
     }
 
-    private var selectedTuneSongSummary: String {
-        if viewModel.tuneSongs.isEmpty {
-            return "No songs yet. Add one to build the setlist."
-        }
-
-        if let selectedIndex = viewModel.selectedTuneSongIndex {
-            return "Song \(selectedIndex + 1) of \(viewModel.tuneSongs.count) - \(viewModel.selectedTuneSongKeyTitle)"
-        }
-
-        return "Select a song to make it live."
+    private var selectedTuneSongSummary: String? {
+        guard let selectedIndex = viewModel.selectedTuneSongIndex else { return nil }
+        return "\(selectedIndex + 1) / \(viewModel.tuneSongs.count) · \(viewModel.selectedTuneSongKeyTitle)"
     }
 
     private var canConfirmAddTuneSong: Bool {

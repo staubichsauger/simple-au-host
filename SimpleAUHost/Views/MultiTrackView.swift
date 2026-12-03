@@ -75,7 +75,7 @@ struct MultiTrackView: View {
             tuningPopoutPanel = nil
             closeCoordinator.updateHandler(nil)
         }
-        .alert("Discard Unsaved Changes?", isPresented: Binding(
+        .alert("Unsaved Changes", isPresented: Binding(
             get: { pendingSessionLoadRequest != nil },
             set: { isPresented in
                 if !isPresented {
@@ -94,15 +94,15 @@ struct MultiTrackView: View {
                 pendingSessionLoadRequest = nil
             }
         } message: {
-            Text("Load \(pendingSessionLoadRequest?.sessionName ?? "this show") and discard the current unsaved changes?")
+            Text("Load \"\(pendingSessionLoadRequest?.sessionName ?? "this show")\"? Unsaved changes will be lost.")
         }
-        .alert("Discard Unsaved Changes?", isPresented: $showsNewSessionConfirmation) {
+        .alert("Unsaved Changes", isPresented: $showsNewSessionConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("New Show", role: .destructive) {
                 performCreateNewSession()
             }
         } message: {
-            Text("Create a new show and discard the current unsaved changes?")
+            Text("Start a new show? Unsaved changes will be lost.")
         }
         .alert(
             "Audio Device Unavailable",
@@ -193,7 +193,7 @@ struct MultiTrackView: View {
                 Button {
                     showsEmbeddedPluginPane.toggle()
                 } label: {
-                    Label(showsEmbeddedPluginPane ? "Hide Panel" : "Show Panel", systemImage: showsEmbeddedPluginPane ? "sidebar.right" : "rectangle.split.2x1")
+                    Label("Inspector", systemImage: showsEmbeddedPluginPane ? "sidebar.right" : "rectangle.split.2x1")
                 }
                 .buttonStyle(StudioSecondaryButtonStyle())
             }
@@ -208,14 +208,14 @@ struct MultiTrackView: View {
                 Button {
                     viewModel.toggleStartStop()
                 } label: {
-                    Label("Running", systemImage: "stop.fill")
+                    Label("Stop", systemImage: "stop.fill")
                 }
                 .buttonStyle(StudioDestructiveButtonStyle())
             } else {
                 Button {
                     viewModel.toggleStartStop()
                 } label: {
-                    Label("Stopped", systemImage: "play.fill")
+                    Label("Start", systemImage: "play.fill")
                 }
                 .buttonStyle(StudioSecondaryButtonStyle())
                 .disabled(viewModel.isBusy)

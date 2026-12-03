@@ -53,7 +53,7 @@ struct RackPluginSelectionSheet: View {
             }
 
             HStack {
-                Text("\(filteredPlugins.count) plugin(s)")
+                Text(filteredPlugins.count == 1 ? "1 plugin" : "\(filteredPlugins.count) plugins")
                     .font(.caption)
                     .foregroundStyle(StudioTheme.mutedText)
 

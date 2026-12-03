@@ -99,7 +99,7 @@ final class MultiTrackValidationTests: XCTestCase {
                 for: .buffered,
                 hardwareBufferSize: 64
             ),
-            "Buffered internal buffer must be numeric."
+            "Buffered buffer must be numeric."
         )
         XCTAssertEqual(
             MultiTrackValidation.validateLatencyBufferText(
@@ -107,7 +107,7 @@ final class MultiTrackValidationTests: XCTestCase {
                 for: .buffered,
                 hardwareBufferSize: 64
             ),
-            "Buffered internal buffer must be at least the hardware buffer size."
+            "Buffered buffer must be at least the hardware buffer."
         )
         XCTAssertEqual(
             MultiTrackValidation.validateLatencyBufferText(
@@ -115,7 +115,7 @@ final class MultiTrackValidationTests: XCTestCase {
                 for: .buffered,
                 hardwareBufferSize: 64
             ),
-            "Buffered internal buffer must be a whole multiple of the hardware buffer size."
+            "Buffered buffer must be a multiple of hardware buffer."
         )
         XCTAssertEqual(
             MultiTrackValidation.validateLatencyBufferText(
@@ -123,7 +123,7 @@ final class MultiTrackValidationTests: XCTestCase {
                 for: .buffered,
                 hardwareBufferSize: 64
             ),
-            "Buffered internal buffer must not exceed 16384 frames."
+            "Buffered buffer must not exceed 16384 frames."
         )
     }
 
@@ -158,7 +158,7 @@ final class MultiTrackValidationTests: XCTestCase {
 
         XCTAssertEqual(
             error,
-            "Lead references a plugin that is not currently installed. Install it or choose Bypass."
+            "Lead: plugin not installed."
         )
     }
 

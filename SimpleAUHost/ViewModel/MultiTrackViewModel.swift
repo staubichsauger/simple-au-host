@@ -11,9 +11,9 @@ enum StartupSavedSessionSelection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .lastSaved:
-            "Last Saved Show"
+            "Last Saved"
         case .specific:
-            "Specific Show"
+            "Specific"
         }
     }
 }
@@ -65,13 +65,13 @@ final class MultiTrackViewModel: ObservableObject {
     @Published private(set) var embeddedPluginEditorPluginID: UUID?
     @Published private(set) var audioDropoutCount: UInt64 = 0
     @Published private(set) var droppedFrameCount: UInt64 = 0
-    @Published private(set) var telemetrySummary = "Callbacks in/out: 0 / 0 frames"
-    @Published private(set) var ringTelemetrySummary = "Peak ring occupancy in/out: 0 / 0 frames"
-    @Published private(set) var workerTelemetrySummary = "Workers: 0 shards, track/shard render: 0 / 0 us, util: 0%, wakeups: 0/s"
-    @Published private(set) var realtimeTelemetrySummary = "Realtime: 0 tracks, render avg/peak 0 / 0 us"
-    @Published private(set) var bufferedTelemetrySummary = "Buffered: 0 tracks, 0 shards, track/shard avg 0 / 0 us, peak 0 / 0 us, util 0%, wakeups 0/s"
-    @Published private(set) var broadcastTelemetrySummary = "Broadcast: 0 tracks, 0 shards, track/shard avg 0 / 0 us, peak 0 / 0 us, util 0%, wakeups 0/s"
-    @Published var currentSessionName = "Untitled Session"
+    @Published private(set) var telemetrySummary = "0 / 0 frames"
+    @Published private(set) var ringTelemetrySummary = "0 / 0 frames"
+    @Published private(set) var workerTelemetrySummary = "0 shards · avg 0/0 µs · peak 0/0 µs · 0% · 0/s"
+    @Published private(set) var realtimeTelemetrySummary = "0 tracks · avg 0 µs · peak 0 µs"
+    @Published private(set) var bufferedTelemetrySummary = "0 tracks · 0 shards · avg 0/0 µs · peak 0/0 µs · 0% · 0/s"
+    @Published private(set) var broadcastTelemetrySummary = "0 tracks · 0 shards · avg 0/0 µs · peak 0/0 µs · 0% · 0/s"
+    @Published var currentSessionName = "Untitled Show"
     @Published var sessionWarnings: [String] = []
     @Published var managedSessions: [ManagedSessionFile] = []
     @Published var hasUnsavedChanges = false
@@ -95,7 +95,7 @@ final class MultiTrackViewModel: ObservableObject {
     @Published private(set) var lastSavedSessionExists = false
     @Published private(set) var startupSpecificSessionExists = false
     @Published var companionControlEndpointURLString = CompanionControlDefaults.baseURLString
-    @Published var companionControlStatus = "Starting local Companion control API..."
+    @Published var companionControlStatus = "Starting…"
     @Published var tuneState = MultiTrackTuneState()
     @Published private var trackPluginLatencyFrames: [UUID: Int] = [:]
 
@@ -184,7 +184,7 @@ final class MultiTrackViewModel: ObservableObject {
     }
 
     var lastSavedSessionDisplayName: String {
-        guard let lastSavedSessionURL else { return "No saved show recorded yet." }
+        guard let lastSavedSessionURL else { return "None saved yet" }
         return sessionDisplayName(for: lastSavedSessionURL)
     }
 
@@ -193,7 +193,7 @@ final class MultiTrackViewModel: ObservableObject {
     }
 
     var startupSpecificSessionDisplayName: String {
-        guard let startupSpecificSessionURL else { return "No startup show selected." }
+        guard let startupSpecificSessionURL else { return "No show selected" }
         return sessionDisplayName(for: startupSpecificSessionURL)
     }
 
@@ -252,9 +252,9 @@ final class MultiTrackViewModel: ObservableObject {
 
     var bufferSizeHelpText: String {
         guard let range = commonBufferSizeRange else {
-            return "No shared buffer size range is available for the selected devices."
+            return "No compatible buffer sizes"
         }
-        return "Allowed range: \(range.lowerBound)-\(range.upperBound) frames"
+        return "\(range.lowerBound)–\(range.upperBound) frames"
     }
 
     var canStart: Bool {
@@ -787,22 +787,19 @@ final class MultiTrackViewModel: ObservableObject {
     func updateSessionWarnings() {
         var warnings: [String] = []
 
-        if sessionReloadRetryContext != nil, selectedInputDevice == nil {
-            warnings.append("Saved input device is not currently available. Reconnect it or choose another input before starting.")
-        } else if let selectedInputDeviceID, !inputDevices.contains(where: { $0.id == selectedInputDeviceID }) {
-            warnings.append("Saved input device is not currently available. Reconnect it or choose another input before starting.")
-        }
+        let inputUnavailable = (sessionReloadRetryContext != nil && selectedInputDevice == nil)
+            || (selectedInputDeviceID != nil && !inputDevices.contains(where: { $0.id == selectedInputDeviceID }))
+        let outputUnavailable = (sessionReloadRetryContext != nil && selectedOutputDevice == nil)
+            || (selectedOutputDeviceID != nil && !outputDevices.contains(where: { $0.id == selectedOutputDeviceID }))
 
-        if sessionReloadRetryContext != nil, selectedOutputDevice == nil {
-            warnings.append("Saved output device is not currently available. Reconnect it or choose another output before starting.")
-        } else if let selectedOutputDeviceID, !outputDevices.contains(where: { $0.id == selectedOutputDeviceID }) {
-            warnings.append("Saved output device is not currently available. Reconnect it or choose another output before starting.")
+        if inputUnavailable || outputUnavailable {
+            warnings.append("Saved audio interface unavailable. Reconnect or select another.")
         }
 
         for track in tracks where track.isEnabled {
             for insert in track.plugins {
                 if let pluginID = insert.pluginID, !availablePluginIDs.contains(pluginID) {
-                    warnings.append("\(track.name) references a plugin that is not currently installed: \(pluginID)")
+                    warnings.append("\(track.name): plugin not installed (\(pluginID)).")
                 }
             }
         }

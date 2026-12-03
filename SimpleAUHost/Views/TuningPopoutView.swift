@@ -30,14 +30,9 @@ struct TuningPopoutView: View {
         }
     }
 
-    private var songSummary: String {
-        if viewModel.tuneSongs.isEmpty {
-            return "No songs yet. Add one to build the setlist."
-        }
-        if let idx = viewModel.selectedTuneSongIndex {
-            return "Song \(idx + 1) of \(viewModel.tuneSongs.count) - \(viewModel.selectedTuneSongKeyTitle)"
-        }
-        return "Select a song to make it live."
+    private var songSummary: String? {
+        guard let idx = viewModel.selectedTuneSongIndex else { return nil }
+        return "\(idx + 1) / \(viewModel.tuneSongs.count) · \(viewModel.selectedTuneSongKeyTitle)"
     }
 
     private func presentAddSongSheet() {

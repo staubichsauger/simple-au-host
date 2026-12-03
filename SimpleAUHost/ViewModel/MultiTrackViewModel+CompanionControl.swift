@@ -155,7 +155,7 @@ extension MultiTrackViewModel {
                 }
             )
         } catch {
-            companionControlStatus = "Companion control API failed to start: \(error.localizedDescription)"
+            companionControlStatus = "Error: \(error.localizedDescription)"
         }
     }
 
@@ -163,14 +163,14 @@ extension MultiTrackViewModel {
         switch state {
         case .starting(let url):
             companionControlEndpointURLString = url
-            companionControlStatus = "Starting local Companion control API..."
+            companionControlStatus = "Starting…"
         case .listening(let url):
             companionControlEndpointURLString = url
-            companionControlStatus = "Listening on \(url)"
+            companionControlStatus = "Listening"
         case .failed(let message):
-            companionControlStatus = "Companion control API error: \(message)"
+            companionControlStatus = "Error: \(message)"
         case .stopped:
-            companionControlStatus = "Companion control API stopped."
+            companionControlStatus = "Stopped"
         }
     }
 

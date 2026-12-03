@@ -135,10 +135,12 @@ struct RackTabView: View {
                         .font(.system(size: 14, weight: .semibold, design: .default))
                         .foregroundStyle(StudioTheme.strongText)
 
-                    Text(rackInspectorSubtitle)
-                        .font(.system(size: 11, weight: .regular, design: .default))
-                        .foregroundStyle(StudioTheme.mutedText)
-                        .lineLimit(2)
+                    if let rackInspectorSubtitle {
+                        Text(rackInspectorSubtitle)
+                            .font(.system(size: 11, weight: .regular, design: .default))
+                            .foregroundStyle(StudioTheme.mutedText)
+                            .lineLimit(2)
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -203,12 +205,12 @@ struct RackTabView: View {
         }
     }
 
-    private var rackInspectorSubtitle: String {
+    private var rackInspectorSubtitle: String? {
         switch rackInspectorMode {
         case .plugin:
-            selectedPluginInfo?.name ?? "Select an insert to inspect its editor."
+            selectedPluginInfo?.name ?? "No insert selected"
         case .tuning:
-            "Switch here for compact global key staging and bypass control."
+            nil
         }
     }
 
@@ -240,12 +242,12 @@ struct RackTabView: View {
         if !viewModel.isRunning {
             embeddedPluginPlaceholder(
                 title: "Engine Stopped",
-                detail: "Start the engine to embed the selected plugin UI."
+                detail: "Start audio to view editor"
             )
         } else if selectedPlugin?.pluginID == nil {
             embeddedPluginPlaceholder(
-                title: "No Plugin Loaded",
-                detail: "Load a plugin into the selected insert to display its editor here."
+                title: "Empty Insert",
+                detail: "Choose a plugin"
             )
         } else if let session = viewModel.embeddedPluginEditorSession {
             EmbeddedPluginEditorContainer(viewController: session.viewController)
@@ -257,13 +259,13 @@ struct RackTabView: View {
                 )
         } else {
             embeddedPluginPlaceholder(
-                title: "Loading Editor",
-                detail: "Requesting the plugin UI from the live Audio Unit instance."
+                title: "Loading Editor…",
+                detail: nil
             )
         }
     }
 
-    private func embeddedPluginPlaceholder(title: String, detail: String) -> some View {
+    private func embeddedPluginPlaceholder(title: String, detail: String?) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "dial.medium")
                 .font(.system(size: 22, weight: .regular))
@@ -273,11 +275,13 @@ struct RackTabView: View {
                 .font(.system(size: 14, weight: .semibold, design: .default))
                 .foregroundStyle(StudioTheme.strongText)
 
-            Text(detail)
-                .font(.system(size: 11, weight: .regular, design: .default))
-                .foregroundStyle(StudioTheme.mutedText)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 260)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 11, weight: .regular, design: .default))
+                    .foregroundStyle(StudioTheme.mutedText)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 260)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
@@ -590,10 +594,10 @@ struct RackTabView: View {
                 }
                 .disabled(!viewModel.canPasteTrackProcessing(to: value.id))
 
-                rackFooterButton("Chain", icon: "square.and.arrow.down") {
+                rackFooterButton("Save Chain", icon: "square.and.arrow.down") {
                     saveChainPreset(for: value.id)
                 }
-                rackFooterButton("Chain", icon: "square.and.arrow.up") {
+                rackFooterButton("Load Chain", icon: "square.and.arrow.up") {
                     loadChainPreset(for: value.id) {
                         if selectedRackTrackID == value.id {
                             selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.first?.id
@@ -602,12 +606,12 @@ struct RackTabView: View {
                 }
                 .disabled(viewModel.isRunning)
 
-                rackFooterButton("Params", icon: "slider.horizontal.3") {
+                rackFooterButton("Save Params", icon: "slider.horizontal.3") {
                     saveParameterPreset(for: value.id)
                 }
                 .disabled(!value.hasPlugins)
 
-                rackFooterButton("Params", icon: "square.and.arrow.up.on.square") {
+                rackFooterButton("Load Params", icon: "square.and.arrow.up.on.square") {
                     loadParameterPreset(for: value.id) {
                         if selectedRackTrackID == value.id {
                             selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.first?.id
@@ -673,7 +677,7 @@ struct RackTabView: View {
     }
 
     private var addMonoTrackButton: some View {
-        Button("Add Mono Track") {
+        Button("+ Mono") {
             viewModel.addMonoTrack()
             syncRackSelection()
         }
@@ -682,7 +686,7 @@ struct RackTabView: View {
     }
 
     private var addStereoTrackButton: some View {
-        Button("Add Stereo Track") {
+        Button("+ Stereo") {
             viewModel.addStereoTrack()
             syncRackSelection()
         }
@@ -690,16 +694,9 @@ struct RackTabView: View {
         .disabled(viewModel.isRunning)
     }
 
-    private var selectedTuneSongSummary: String {
-        if viewModel.tuneSongs.isEmpty {
-            return "No songs yet. Add one to build the setlist."
-        }
-
-        if let selectedIndex = viewModel.selectedTuneSongIndex {
-            return "Song \(selectedIndex + 1) of \(viewModel.tuneSongs.count) - \(viewModel.selectedTuneSongKeyTitle)"
-        }
-
-        return "Select a song to make it live."
+    private var selectedTuneSongSummary: String? {
+        guard let selectedIndex = viewModel.selectedTuneSongIndex else { return nil }
+        return "\(selectedIndex + 1) / \(viewModel.tuneSongs.count) · \(viewModel.selectedTuneSongKeyTitle)"
     }
 
     private var canConfirmAddTuneSong: Bool {

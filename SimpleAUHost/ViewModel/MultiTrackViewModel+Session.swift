@@ -78,7 +78,7 @@ extension MultiTrackViewModel {
         sessionReloadRetryContext = nil
         sessionDeviceResolutionAlert = nil
         startFailureAlert = nil
-        currentSessionName = "Untitled Session"
+        currentSessionName = "Untitled Show"
         sessionWarnings = []
         statusMessage = "Ready."
         isApplyingSessionState = false
@@ -486,20 +486,12 @@ extension MultiTrackViewModel {
     }
 
     func presentSessionDeviceResolutionAlertIfNeeded() -> Bool {
-        guard sessionReloadRetryContext != nil else { return false }
-
-        var unavailableDevices: [String] = []
-        if selectedInputDevice == nil {
-            unavailableDevices.append("input")
-        }
-        if selectedOutputDevice == nil {
-            unavailableDevices.append("output")
+        guard sessionReloadRetryContext != nil,
+              selectedInputDevice == nil || selectedOutputDevice == nil else {
+            return false
         }
 
-        guard !unavailableDevices.isEmpty else { return false }
-
-        let deviceSummary = unavailableDevices.joined(separator: " and ")
-        let message = "The saved session could not resolve its \(deviceSummary) device. Reconnect the interface, then retry to rescan devices and reload the session."
+        let message = "Saved audio device not found. Reconnect it and retry."
         sessionDeviceResolutionAlert = SessionDeviceResolutionAlert(message: message)
         statusMessage = message
         return true

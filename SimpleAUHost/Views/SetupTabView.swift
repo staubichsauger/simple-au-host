@@ -18,7 +18,7 @@ struct SetupTabView: View {
     }
 
     private var sessionOverviewPanel: some View {
-        StudioPanel("I/O Setup", subtitle: "Global interfaces and hardware buffer shared by all tracks in the current show.") {
+        StudioPanel("Audio I/O") {
             VStack(alignment: .leading, spacing: 16) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .bottom, spacing: 16) {
@@ -30,7 +30,7 @@ struct SetupTabView: View {
                             viewModel.handleDeviceSelectionChange()
                         }
 
-                        Button("Refresh Devices") {
+                        Button("Refresh") {
                             viewModel.load()
                         }
                         .buttonStyle(StudioSecondaryButtonStyle())
@@ -47,7 +47,7 @@ struct SetupTabView: View {
 
                         HStack {
                             Spacer()
-                            Button("Refresh Devices") {
+                            Button("Refresh") {
                                 viewModel.load()
                             }
                             .buttonStyle(StudioSecondaryButtonStyle())
@@ -56,10 +56,10 @@ struct SetupTabView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
-                    StudioFieldLabel("Hardware Buffer")
+                    StudioFieldLabel("Buffer Size")
                     if !viewModel.availableBufferSizes.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            Picker("Hardware buffer size", selection: $viewModel.selectedBufferSize) {
+                            Picker("Buffer size", selection: $viewModel.selectedBufferSize) {
                                 ForEach(viewModel.availableBufferSizes, id: \.self) { size in
                                     Text("\(size) frames").tag(size)
                                 }
@@ -74,7 +74,7 @@ struct SetupTabView: View {
                     }
 
                     HStack(spacing: 10) {
-                        TextField("Custom frames", text: $viewModel.customBufferSizeText)
+                        TextField("Frames", text: $viewModel.customBufferSizeText)
                             .textFieldStyle(.roundedBorder)
                             .frame(maxWidth: 180)
                             .onSubmit {
@@ -98,7 +98,7 @@ struct SetupTabView: View {
     }
 
     private var bufferingPanel: some View {
-        StudioPanel("Latency Setup", subtitle: "Buffered and broadcast tracks use larger internal blocks than the hardware buffer.") {
+        StudioPanel("Latency") {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     StudioFieldLabel("Realtime")
@@ -107,7 +107,7 @@ struct SetupTabView: View {
                         .foregroundStyle(StudioTheme.accent)
                 }
 
-                Text("Buffered and Broadcast/Post must be whole multiples of the hardware buffer size.")
+                Text("Must be multiples of the hardware buffer.")
                     .font(.caption)
                     .foregroundStyle(StudioTheme.mutedText)
 
@@ -122,9 +122,9 @@ struct SetupTabView: View {
 
     private var broadcastPrerollPicker: some View {
         VStack(alignment: .leading, spacing: 10) {
-            StudioFieldLabel("Broadcast safety preroll")
+            StudioFieldLabel("Broadcast Preroll")
             Picker(
-                "Broadcast safety preroll",
+                "Broadcast Preroll",
                 selection: Binding(
                     get: { viewModel.broadcastPrerollMultiplier },
                     set: { viewModel.setBroadcastPrerollMultiplier($0) }
@@ -142,10 +142,10 @@ struct SetupTabView: View {
     }
 
     private var startupSettingsPanel: some View {
-        StudioPanel("Settings", subtitle: "Choose what the app opens when it launches.") {
+        StudioPanel("Startup") {
             VStack(alignment: .leading, spacing: 14) {
                 Toggle(
-                    "Open a saved show at launch",
+                    "Open show on launch",
                     isOn: Binding(
                         get: { viewModel.loadsSavedSessionOnStartup },
                         set: { viewModel.setLoadsSavedSessionOnStartup($0) }
@@ -179,14 +179,16 @@ struct SetupTabView: View {
                                     .font(.system(size: 13, weight: .semibold, design: .default))
                                     .foregroundStyle(StudioTheme.strongText)
 
-                                Text(viewModel.lastSavedSessionPath ?? "Save a show once and it will become available here.")
-                                    .font(.caption)
-                                    .foregroundStyle(StudioTheme.mutedText)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                if let path = viewModel.lastSavedSessionPath {
+                                    Text(path)
+                                        .font(.caption)
+                                        .foregroundStyle(StudioTheme.mutedText)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
 
                                 if viewModel.lastSavedSessionURL != nil && !viewModel.lastSavedSessionExists {
-                                    Text("The last saved show could not be found at launch time.")
+                                    Text("File not found")
                                         .font(.caption)
                                         .foregroundStyle(StudioTheme.warning)
                                 }
@@ -195,7 +197,7 @@ struct SetupTabView: View {
                         case .specific:
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 10) {
-                                    Button("Choose Show") {
+                                    Button("Choose…") {
                                         chooseStartupSessionPanel()
                                     }
                                     .buttonStyle(StudioSecondaryButtonStyle())
@@ -208,7 +210,7 @@ struct SetupTabView: View {
                                 }
 
                                 Toggle(
-                                    "Open selected show as template",
+                                    "Open as template",
                                     isOn: Binding(
                                         get: { viewModel.opensStartupSpecificSessionAsTemplate },
                                         set: { viewModel.setOpensStartupSpecificSessionAsTemplate($0) }
@@ -220,20 +222,22 @@ struct SetupTabView: View {
                                     .font(.system(size: 13, weight: .semibold, design: .default))
                                     .foregroundStyle(StudioTheme.strongText)
 
-                                Text(viewModel.startupSpecificSessionPath ?? "Choose the show file that should open when the app launches.")
-                                    .font(.caption)
-                                    .foregroundStyle(StudioTheme.mutedText)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                if let path = viewModel.startupSpecificSessionPath {
+                                    Text(path)
+                                        .font(.caption)
+                                        .foregroundStyle(StudioTheme.mutedText)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
 
                                 if viewModel.startupSpecificSessionURL != nil && !viewModel.startupSpecificSessionExists {
-                                    Text("The selected startup show is no longer available at the saved path.")
+                                    Text("File not found")
                                         .font(.caption)
                                         .foregroundStyle(StudioTheme.warning)
                                 }
 
                                 if viewModel.opensStartupSpecificSessionAsTemplate {
-                                    Text("The selected show will load at launch, but Save will use Save As so the original file is not overwritten.")
+                                    Text("Save prompts for a new file to keep the original intact.")
                                         .font(.caption)
                                         .foregroundStyle(StudioTheme.mutedText)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -241,14 +245,10 @@ struct SetupTabView: View {
                             }
                         }
                     }
-                } else {
-                    Text("Launches into a new untitled show.")
-                        .font(.caption)
-                        .foregroundStyle(StudioTheme.mutedText)
                 }
 
                 Toggle(
-                    "Open Perform tab at launch",
+                    "Start in Perform",
                     isOn: Binding(
                         get: { viewModel.launchesIntoPerformViewOnStartup },
                         set: { viewModel.setLaunchesIntoPerformViewOnStartup($0) }
@@ -257,7 +257,7 @@ struct SetupTabView: View {
                 .toggleStyle(.checkbox)
 
                 Toggle(
-                    "Start engine on launch",
+                    "Auto-start engine",
                     isOn: Binding(
                         get: { viewModel.startsEngineOnLaunch },
                         set: { viewModel.setStartsEngineOnLaunch($0) }
@@ -269,23 +269,10 @@ struct SetupTabView: View {
     }
 
     private var companionControlPanel: some View {
-        StudioPanel("Companion Control", subtitle: "Local HTTP endpoint for Bitfocus Companion or other control surfaces.") {
-            VStack(alignment: .leading, spacing: 14) {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    StudioMetricTile("Endpoint", value: viewModel.companionControlEndpointURLString, tint: StudioTheme.accent)
-                    StudioMetricTile("Status", value: viewModel.companionControlStatus)
-                    StudioMetricTile("Scope", value: "Multi Track mode only")
-                    StudioMetricTile("Actions", value: "Enable, panic, stage key, apply, next/previous song")
-                }
-
-                Text(
-                    "Companion can poll `GET /api/v1/state` and trigger POST actions under " +
-                        "`/api/v1/actions/tune/...`. The displayed endpoint uses 127.0.0.1, " +
-                        "which is the intended address when Companion runs on the same Mac."
-                )
-                    .font(.caption)
-                    .foregroundStyle(StudioTheme.mutedText)
-                    .fixedSize(horizontal: false, vertical: true)
+        StudioPanel("Companion API") {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                StudioMetricTile("Endpoint", value: viewModel.companionControlEndpointURLString, tint: StudioTheme.accent)
+                StudioMetricTile("Status", value: viewModel.companionControlStatus)
             }
         }
     }

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct TuneControlPane: View {
     @ObservedObject var viewModel: MultiTrackViewModel
-    let songSummary: String
+    let songSummary: String?
     let showMissingInsertHint: Bool
     let showsEditableSongRows: Bool
     let onAddSong: () -> Void
@@ -16,11 +16,6 @@ struct TuneControlPane: View {
                     tint: viewModel.configuredTuneInsertCount > 0 ? StudioTheme.accent : StudioTheme.mutedText
                 )
                 TuneMetricCard(title: "Applied", value: viewModel.appliedTuneKeyTitle)
-                TuneMetricCard(
-                    title: "State",
-                    value: viewModel.tuneState.isEnabled ? "Active" : "Bypassed",
-                    tint: viewModel.tuneState.isEnabled ? StudioTheme.accent : StudioTheme.warning
-                )
             }
 
             Toggle("Tune Active", isOn: Binding(
@@ -33,12 +28,14 @@ struct TuneControlPane: View {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         StudioFieldLabel("Setlist")
-                        Text(viewModel.selectedTuneSongTitle)
+                        Text(viewModel.tuneSongs.isEmpty ? "No songs" : viewModel.selectedTuneSongTitle)
                             .font(.system(size: 13, weight: .semibold, design: .default))
                             .foregroundStyle(StudioTheme.strongText)
-                        Text(songSummary)
-                            .font(.system(size: 10, weight: .regular, design: .default))
-                            .foregroundStyle(StudioTheme.mutedText)
+                        if let songSummary {
+                            Text(songSummary)
+                                .font(.system(size: 10, weight: .regular, design: .default))
+                                .foregroundStyle(StudioTheme.mutedText)
+                        }
                     }
 
                     Spacer(minLength: 0)
@@ -75,7 +72,7 @@ struct TuneControlPane: View {
                 }
 
                 if viewModel.tuneSongs.isEmpty {
-                    Text("Add songs in show order. Selecting a song or stepping next/previous applies its key immediately.")
+                    Text("Add songs to build a setlist.")
                         .font(.caption)
                         .foregroundStyle(StudioTheme.mutedText)
                 } else {
@@ -100,7 +97,7 @@ struct TuneControlPane: View {
             )
 
             if showMissingInsertHint && viewModel.configuredTuneInsertCount == 0 {
-                Text("Add a tuner insert to any enabled track to use these controls.")
+                Text("No tuner plugins loaded")
                     .font(.system(size: 10))
                     .foregroundStyle(StudioTheme.mutedText)
             }
@@ -118,7 +115,7 @@ struct TuneControlPane: View {
 
                 Spacer()
 
-                Button("Save Song Key") {
+                Button("Save Key") {
                     viewModel.saveStagedKeyToSelectedTuneSong()
                 }
                 .buttonStyle(StudioSecondaryButtonStyle())
@@ -146,13 +143,13 @@ struct TuneAddSongSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Add Song")
+            Text("New Song")
                 .font(.system(size: 20, weight: .black, design: .rounded))
                 .foregroundStyle(StudioTheme.strongText)
 
             VStack(alignment: .leading, spacing: 8) {
-                StudioFieldLabel("Song Name")
-                TextField("Song title", text: $title)
+                StudioFieldLabel("Title")
+                TextField("Title", text: $title)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(StudioTheme.strongText)
@@ -196,7 +193,7 @@ struct TuneAddSongSheet: View {
                 }
                 .buttonStyle(StudioSecondaryButtonStyle())
 
-                Button("Add Song") {
+                Button("Add") {
                     onConfirm()
                 }
                 .buttonStyle(StudioPrimaryButtonStyle())

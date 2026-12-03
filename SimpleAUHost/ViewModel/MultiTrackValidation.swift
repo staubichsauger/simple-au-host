@@ -27,19 +27,19 @@ enum MultiTrackValidation {
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let value = Int(trimmed) else {
-            return "\(latencyClass.title) internal buffer must be numeric."
+            return "\(latencyClass.title) buffer must be numeric."
         }
 
         guard value >= hardwareBufferSize else {
-            return "\(latencyClass.title) internal buffer must be at least the hardware buffer size."
+            return "\(latencyClass.title) buffer must be at least the hardware buffer."
         }
 
         guard value <= 16_384 else {
-            return "\(latencyClass.title) internal buffer must not exceed 16384 frames."
+            return "\(latencyClass.title) buffer must not exceed 16384 frames."
         }
 
         guard value % hardwareBufferSize == 0 else {
-            return "\(latencyClass.title) internal buffer must be a whole multiple of the hardware buffer size."
+            return "\(latencyClass.title) buffer must be a multiple of hardware buffer."
         }
 
         return nil
@@ -76,7 +76,7 @@ enum MultiTrackValidation {
     ) -> String? {
         guard track.isEnabled else { return nil }
         guard let inputDevice, let outputDevice else {
-            return "Select both devices before starting multi track mode."
+            return "Select an audio interface."
         }
 
         guard !track.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -95,7 +95,7 @@ enum MultiTrackValidation {
 
         for insert in track.plugins {
             if let pluginID = insert.pluginID, !availablePluginIDs.contains(pluginID) {
-                return "\(track.name) references a plugin that is not currently installed. Install it or choose Bypass."
+                return "\(track.name): plugin not installed."
             }
         }
 

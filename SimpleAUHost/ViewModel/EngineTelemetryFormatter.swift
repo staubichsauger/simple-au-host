@@ -12,12 +12,12 @@ struct EngineTelemetryStrings {
 enum EngineTelemetryFormatter {
     static func strings(for telemetry: AudioEngineTelemetrySnapshot) -> EngineTelemetryStrings {
         EngineTelemetryStrings(
-            telemetrySummary: "Callbacks in/out: \(telemetry.peakInputCallbackFrames) / \(telemetry.peakOutputCallbackFrames) frames",
+            telemetrySummary: "\(telemetry.peakInputCallbackFrames) / \(telemetry.peakOutputCallbackFrames) frames",
             ringTelemetrySummary: ringString(telemetry),
             workerTelemetrySummary: workerString(telemetry),
             realtimeTelemetrySummary: realtimeString(telemetry.realtime),
-            bufferedTelemetrySummary: bufferedString(label: "Buffered", telemetry.buffered),
-            broadcastTelemetrySummary: bufferedString(label: "Broadcast", telemetry.broadcast)
+            bufferedTelemetrySummary: bufferedString(telemetry.buffered),
+            broadcastTelemetrySummary: bufferedString(telemetry.broadcast)
         )
     }
 
@@ -31,37 +31,34 @@ enum EngineTelemetryFormatter {
             capacity: telemetry.outputRingCapacityFrames
         )
 
-        return "Peak ring occupancy in/out: \(inputOccupancy) / \(outputOccupancy)"
+        return "\(inputOccupancy) / \(outputOccupancy)"
     }
 
     private static func workerString(_ telemetry: AudioEngineTelemetrySnapshot) -> String {
         [
-            "Workers: \(telemetry.workerShardCount) shards,",
-            "track/shard render avg \(telemetry.averageTrackRenderDurationMicros) /",
-            "\(telemetry.averageShardRenderDurationMicros) us,",
-            "peak \(telemetry.peakTrackRenderDurationMicros) / \(telemetry.peakShardRenderDurationMicros) us,",
-            "util \(telemetry.peakShardUtilizationPercent)%,",
-            "wakeups \(telemetry.peakWorkerWakeupsPerSecond)/s"
-        ].joined(separator: " ")
+            "\(telemetry.workerShardCount) shards",
+            "avg \(telemetry.averageTrackRenderDurationMicros)/\(telemetry.averageShardRenderDurationMicros) µs",
+            "peak \(telemetry.peakTrackRenderDurationMicros)/\(telemetry.peakShardRenderDurationMicros) µs",
+            "\(telemetry.peakShardUtilizationPercent)%",
+            "\(telemetry.peakWorkerWakeupsPerSecond)/s"
+        ].joined(separator: " · ")
     }
 
     private static func realtimeString(_ telemetry: LatencyClassTelemetrySnapshot) -> String {
-        "Realtime: \(telemetry.trackCount) tracks, render avg/peak \(telemetry.averageTrackRenderDurationMicros) / \(telemetry.peakTrackRenderDurationMicros) us"
+        "\(telemetry.trackCount) tracks · avg \(telemetry.averageTrackRenderDurationMicros) µs · peak \(telemetry.peakTrackRenderDurationMicros) µs"
     }
 
     private static func bufferedString(
-        label: String,
         _ telemetry: LatencyClassTelemetrySnapshot
     ) -> String {
         [
-            "\(label): \(telemetry.trackCount) tracks,",
-            "\(telemetry.workerShardCount) shards,",
-            "track/shard avg \(telemetry.averageTrackRenderDurationMicros) /",
-            "\(telemetry.averageShardRenderDurationMicros) us,",
-            "peak \(telemetry.peakTrackRenderDurationMicros) / \(telemetry.peakShardRenderDurationMicros) us,",
-            "util \(telemetry.peakShardUtilizationPercent)%,",
-            "wakeups \(telemetry.peakWorkerWakeupsPerSecond)/s"
-        ].joined(separator: " ")
+            "\(telemetry.trackCount) tracks",
+            "\(telemetry.workerShardCount) shards",
+            "avg \(telemetry.averageTrackRenderDurationMicros)/\(telemetry.averageShardRenderDurationMicros) µs",
+            "peak \(telemetry.peakTrackRenderDurationMicros)/\(telemetry.peakShardRenderDurationMicros) µs",
+            "\(telemetry.peakShardUtilizationPercent)%",
+            "\(telemetry.peakWorkerWakeupsPerSecond)/s"
+        ].joined(separator: " · ")
     }
 
     private static func occupancyString(_ frames: UInt64, capacity: Int) -> String {

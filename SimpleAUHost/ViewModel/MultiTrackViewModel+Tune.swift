@@ -84,12 +84,11 @@ extension MultiTrackViewModel {
         selectedTuneSongIndex != nil
     }
 
-    func tuneStrengthParameterSummary(for track: MultiTrackTrackConfiguration) -> String {
-        guard let profile = tuneStrengthParameterProfile(for: track),
-              let summary = track.tuneStrength.parameterSummary(for: profile) else {
-            return "Uses current plugin values"
+    func tuneStrengthParameterSummary(for track: MultiTrackTrackConfiguration) -> String? {
+        guard let profile = tuneStrengthParameterProfile(for: track) else {
+            return nil
         }
-        return summary
+        return track.tuneStrength.parameterSummary(for: profile)
     }
 
     func setTuneEnabled(_ isEnabled: Bool) {
@@ -105,7 +104,7 @@ extension MultiTrackViewModel {
         do {
             let affectedInstances = try controller.setTuneBypassed(!isEnabled)
             statusMessage = affectedInstances > 0
-                ? "Set tuner \(isEnabled ? "active" : "bypassed") on \(affectedInstances) instance(s)."
+                ? "Set tuner \(isEnabled ? "active" : "bypassed") on \(instanceCountLabel(affectedInstances))."
                 : "No running tuner instances were found."
         } catch {
             statusMessage = error.localizedDescription
@@ -263,7 +262,7 @@ extension MultiTrackViewModel {
             chromaticSelection,
             offlineMessage: "Key Panic armed. Start the engine to apply Chromatic.",
             onlineMessage: { affectedInstances in
-                "Key Panic applied Chromatic to \(affectedInstances) instance(s)."
+                "Key Panic applied Chromatic to \(self.instanceCountLabel(affectedInstances))."
             }
         )
     }
@@ -285,7 +284,7 @@ extension MultiTrackViewModel {
             normalizedKey,
             offlineMessage: "Saved tune key \(normalizedKey.title). Start the engine to apply it.",
             onlineMessage: { affectedInstances in
-                "Applied tune key \(normalizedKey.title) to \(affectedInstances) instance(s)."
+                "Applied tune key \(normalizedKey.title) to \(self.instanceCountLabel(affectedInstances))."
             }
         )
     }
@@ -302,9 +301,13 @@ extension MultiTrackViewModel {
             song.key,
             offlineMessage: "\(action) \(songTitle). Start the engine to apply \(song.key.title).",
             onlineMessage: { affectedInstances in
-                "\(action) \(songTitle). Applied \(song.key.title) to \(affectedInstances) instance(s)."
+                "\(action) \(songTitle). Applied \(song.key.title) to \(self.instanceCountLabel(affectedInstances))."
             }
         )
+    }
+
+    private func instanceCountLabel(_ count: Int) -> String {
+        count == 1 ? "1 instance" : "\(count) instances"
     }
 
     private func setActiveTuneKey(

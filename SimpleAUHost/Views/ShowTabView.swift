@@ -20,7 +20,7 @@ struct ShowTabView: View {
     }
 
     private var showSessionAndListPanel: some View {
-        StudioPanel("Show", subtitle: "Manage the session file and quick-load saved shows.") {
+        StudioPanel("Show") {
             HStack(alignment: .top, spacing: 16) {
                 VStack(spacing: 8) {
                     newShowButton
@@ -33,10 +33,10 @@ struct ShowTabView: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: 8) {
-                    StudioFieldLabel("Managed Sessions", subtitle: "Newest first.")
+                    StudioFieldLabel("Saved Shows")
 
                     if viewModel.managedSessions.isEmpty {
-                        Text("No managed sessions have been saved yet.")
+                        Text("No saved shows")
                             .font(.caption)
                             .foregroundStyle(StudioTheme.mutedText)
                     } else {
@@ -51,10 +51,10 @@ struct ShowTabView: View {
     }
 
     private var showStatusPanel: some View {
-        StudioPanel("Current Show", subtitle: "Session identity, warnings, and live status.") {
+        StudioPanel("Status") {
             VStack(alignment: .leading, spacing: 14) {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                    StudioMetricTile("Session", value: viewModel.currentSessionDisplayName)
+                    StudioMetricTile("Show", value: viewModel.currentSessionDisplayName)
                     StudioMetricTile("Engine", value: viewModel.statusMessage)
                     StudioMetricTile("Tracks", value: "\(viewModel.tracks.count)")
                     StudioMetricTile("Enabled", value: "\(viewModel.tracks.filter(\.isEnabled).count)")
@@ -76,15 +76,15 @@ struct ShowTabView: View {
     }
 
     private var diagnosticsPanel: some View {
-        StudioPanel("Diagnostics", subtitle: "Warnings and live engine telemetry for the current show.") {
+        StudioPanel("Diagnostics") {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Toggle("Show Diagnostics", isOn: $showsDiagnostics)
+                    Toggle("Live Telemetry", isOn: $showsDiagnostics)
                         .toggleStyle(.switch)
 
                     Spacer()
 
-                    Button("Reset Dropout Stats") {
+                    Button("Reset") {
                         viewModel.resetDropoutCounters()
                     }
                     .buttonStyle(StudioSecondaryButtonStyle())
@@ -95,13 +95,12 @@ struct ShowTabView: View {
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                         StudioMetricTile("Dropouts", value: "\(viewModel.audioDropoutCount)", tint: viewModel.audioDropoutCount > 0 ? StudioTheme.warning : StudioTheme.strongText)
                         StudioMetricTile("Dropped Frames", value: "\(viewModel.droppedFrameCount)")
-                        StudioMetricTile("Callbacks", value: trimmedTelemetry(viewModel.telemetrySummary, prefix: "Callbacks in/out: "))
-                        StudioMetricTile("Ring", value: trimmedTelemetry(viewModel.ringTelemetrySummary, prefix: "Peak ring occupancy in/out: "))
-                        StudioMetricTile("Workers", value: trimmedTelemetry(viewModel.workerTelemetrySummary, prefix: "Workers: "))
-                        StudioMetricTile("Realtime", value: trimmedTelemetry(viewModel.realtimeTelemetrySummary, prefix: "Realtime: "))
-                        StudioMetricTile("Buffered", value: trimmedTelemetry(viewModel.bufferedTelemetrySummary, prefix: "Buffered: "))
-                        StudioMetricTile("Broadcast", value: trimmedTelemetry(viewModel.broadcastTelemetrySummary, prefix: "Broadcast: "))
-                        StudioMetricTile("Engine", value: viewModel.statusMessage)
+                        StudioMetricTile("Callbacks", value: viewModel.telemetrySummary)
+                        StudioMetricTile("Ring", value: viewModel.ringTelemetrySummary)
+                        StudioMetricTile("Workers", value: viewModel.workerTelemetrySummary)
+                        StudioMetricTile("Realtime", value: viewModel.realtimeTelemetrySummary)
+                        StudioMetricTile("Buffered", value: viewModel.bufferedTelemetrySummary)
+                        StudioMetricTile("Broadcast", value: viewModel.broadcastTelemetrySummary)
                     }
                 }
             }
@@ -112,7 +111,7 @@ struct ShowTabView: View {
         Button {
             requestCreateNewSession()
         } label: {
-            Text("New Show").frame(maxWidth: .infinity)
+            Text("New").frame(maxWidth: .infinity)
         }
         .buttonStyle(StudioSecondaryButtonStyle())
         .disabled(viewModel.isRunning)
@@ -122,7 +121,7 @@ struct ShowTabView: View {
         Button {
             openSessionPanel()
         } label: {
-            Text("Open Show").frame(maxWidth: .infinity)
+            Text("Open").frame(maxWidth: .infinity)
         }
         .buttonStyle(StudioSecondaryButtonStyle())
         .disabled(viewModel.isRunning)
@@ -192,9 +191,5 @@ struct ShowTabView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private func trimmedTelemetry(_ value: String, prefix: String) -> String {
-        value.replacingOccurrences(of: prefix, with: "")
     }
 }
