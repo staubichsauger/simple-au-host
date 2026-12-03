@@ -196,13 +196,15 @@ final class CompanionControlServer: @unchecked Sendable {
                 }
             }
 
-            listener.newConnectionHandler = { [weak self] connection in
+            listener.newConnectionHandler = { [weak self, weak listener] connection in
                 guard CompanionControlServer.isLoopbackConnection(connection) else {
                     connection.cancel()
                     return
                 }
 
                 guard let self,
+                      let listener,
+                      self.listener === listener,
                       let requestHandler = self.requestHandler,
                       self.activeSessions.count < CompanionControlServer.maximumActiveSessions else {
                     connection.cancel()

@@ -129,9 +129,17 @@ enum MultiTrackValidation {
         proposedStartChannel: Int,
         tracks: [MultiTrackTrackConfiguration]
     ) -> Bool {
+        guard proposedStartChannel >= 1,
+              proposedStartChannel <= Int.max - track.channelCount else {
+            return false
+        }
         let proposedRange = proposedStartChannel..<(proposedStartChannel + track.channelCount)
 
         for otherTrack in tracks where otherTrack.id != track.id && otherTrack.isEnabled {
+            guard otherTrack.outputStartChannel >= 1,
+                  otherTrack.outputStartChannel <= Int.max - otherTrack.channelCount else {
+                continue
+            }
             let otherRange = otherTrack.outputStartChannel..<(otherTrack.outputStartChannel + otherTrack.channelCount)
             if proposedRange.overlaps(otherRange) {
                 return false

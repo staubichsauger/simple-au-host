@@ -648,6 +648,9 @@ extension MultiTrackAudioHostController {
 
             if let currentInputSource1 {
                 if let destination = bufferList[0].mData?.assumingMemoryBound(to: Float.self) {
+                    guard bufferList[0].mDataByteSize >= byteSize else {
+                        return kAudioUnitErr_TooManyFramesToProcess
+                    }
                     destination.update(from: currentInputSource1, count: frames)
                 } else {
                     bufferList[0].mData = UnsafeMutableRawPointer(currentInputSource1)
@@ -659,6 +662,9 @@ extension MultiTrackAudioHostController {
                let currentInputSource2,
                bufferList.count > 1 {
                 if let destination = bufferList[1].mData?.assumingMemoryBound(to: Float.self) {
+                    guard bufferList[1].mDataByteSize >= byteSize else {
+                        return kAudioUnitErr_TooManyFramesToProcess
+                    }
                     destination.update(from: currentInputSource2, count: frames)
                 } else {
                     bufferList[1].mData = UnsafeMutableRawPointer(currentInputSource2)

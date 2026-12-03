@@ -678,6 +678,9 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 			if (this.isDestroyed || generation !== this.configGeneration) {
 				return
 			}
+			if (sequence < this.lastCommittedActionSequence) {
+				return
+			}
 			const message = this.describeError(error)
 			this.log('error', `SimpleAUHost action failed: ${message}`)
 			this.updateStatus(InstanceStatus.UnknownError, message)

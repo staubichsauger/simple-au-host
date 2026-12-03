@@ -115,6 +115,7 @@ final class MultiTrackViewModel: ObservableObject {
     var isApplyingSessionState = false
     var sessionEditRevision: UInt64 = 0
     var sessionLoadGeneration: UInt64 = 0
+    var sessionLoadAttemptToken: UInt64 = 0
     private var isLoadingCatalog = false
     private var needsCatalogReload = false
     private var isStoppingEngine = false
@@ -742,7 +743,7 @@ final class MultiTrackViewModel: ObservableObject {
             self.refreshPublishedTelemetry()
             self.isStoppingEngine = false
             self.isBusy = false
-            self.statusMessage = finalStatusMessage
+            self.statusMessage = controller.runtimeStatusMessage() ?? finalStatusMessage
         }
     }
 

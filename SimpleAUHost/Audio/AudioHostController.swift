@@ -436,7 +436,13 @@ final class AudioWorkerWakeup: @unchecked Sendable {
                 return
             }
             if state.compareExchange(expected: Self.stateIdle, desired: Self.stateWaiting) {
-                semaphore_wait(semaphore)
+                var waitResult = semaphore_wait(semaphore)
+                while waitResult == KERN_ABORTED {
+                    waitResult = semaphore_wait(semaphore)
+                }
+                if waitResult != KERN_SUCCESS {
+                    _ = state.compareExchange(expected: Self.stateWaiting, desired: Self.stateIdle)
+                }
                 _ = state.compareExchange(expected: Self.stateSignaled, desired: Self.stateIdle)
                 return
             }

@@ -148,7 +148,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private let runtimeStateLock = NSLock()
     private let lifecycleQueue = DispatchQueue(label: "SimpleAUHost.MultiTrackAudioHostController.lifecycle")
     private let deviceObserver = AudioHardwareChangeObserver()
-    private let stagedOutputWakeup = AudioWorkerWakeup()
+    private var stagedOutputWakeup = AudioWorkerWakeup()
     private let stagedOutputExitGroup = DispatchGroup()
     private var runtimeStatus: String?
     /// Lock-free mirror of `runtimeStatus != nil` for the audio callbacks, which
@@ -159,9 +159,11 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private let isAcceptingEditorsFlag = AtomicCounter()
     private var stagedOutputThread: Thread?
     private let shouldRunStagedOutputFlag = AtomicCounter()
-    /// Retains any worker shard whose third-party Audio Unit hung past the
-    /// shutdown timeout so the wedged thread never accesses freed memory.
+    private var activeHardwareBufferSize: Int = 0
+    /// Retains any worker shard or staged-output resources whose thread hung
+    /// past the shutdown timeout so a wedged thread never accesses freed memory.
     private var detachedWedgedShards: [BufferedTrackWorkerShard] = []
+    private var detachedWedgedStagedResources: [AnyObject] = []
     private var inputRingCapacityFrames = 0
     private var peakTrackOutputRingCapacityFrames = 0
     private var stagedOutputRingCapacityFrames = 0
@@ -243,17 +245,18 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                 actualAppliedBufferSize = configuration.bufferSize
             }
 
+            activeHardwareBufferSize = actualAppliedBufferSize
             runtimeStateLock.lock()
             self.configuration = configuration
             runtimeStateLock.unlock()
             let maxInternalFrames = max(
-                configuration.bufferSize,
+                actualAppliedBufferSize,
                 max(configuration.latencyBufferSettings.bufferedFrames, configuration.latencyBufferSettings.broadcastFrames)
             )
-            maxFramesPerSlice = UInt32(suggestedMaximumFramesPerSlice(for: maxInternalFrames, nominalBufferSize: configuration.bufferSize))
+            maxFramesPerSlice = UInt32(suggestedMaximumFramesPerSlice(for: maxInternalFrames, nominalBufferSize: actualAppliedBufferSize))
             let maximumRenderFrames = allocatedFrameCapacity(
                 actualMaximumFrames: Int(maxFramesPerSlice),
-                nominalBufferSize: configuration.bufferSize
+                nominalBufferSize: actualAppliedBufferSize
             )
 
             let availablePlugins = try AudioHostController().availablePlugins()
@@ -268,10 +271,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                     configuration: track,
                     plugins: resolvedPlugins,
                     sampleRate: liveInputSampleRate,
-                    hardwareBufferSize: configuration.bufferSize,
+                    hardwareBufferSize: actualAppliedBufferSize,
                     internalBufferFrames: configuration.latencyBufferSettings.internalFrames(
                         for: track.latencyClass,
-                        hardwareBufferSize: configuration.bufferSize
+                        hardwareBufferSize: actualAppliedBufferSize
                     ),
                     broadcastPrerollMultiplier: configuration.latencyBufferSettings.broadcastPrerollMultiplier,
                     maximumRenderFrames: maximumRenderFrames
@@ -295,7 +298,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                 maximumRenderFrames,
                 allocatedFrameCapacity(
                     actualMaximumFrames: max(actualInputMaxFrames, actualOutputMaxFrames),
-                    nominalBufferSize: configuration.bufferSize
+                    nominalBufferSize: actualAppliedBufferSize
                 )
             )
             try prepareCaptureBuffers(
@@ -303,7 +306,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                 frameCapacity: callbackFrameCapacity
             )
             outputDeviceWorkgroup = fetchAudioDeviceWorkgroup(deviceID: configuration.outputDevice.id)
-            try prepareStagedOutputBuffers(outputChannelCount: configuration.outputDevice.outputChannelCount)
+            try prepareStagedOutputBuffers(
+                outputChannelCount: configuration.outputDevice.outputChannelCount,
+                hardwareBufferSize: actualAppliedBufferSize
+            )
             installDeviceObservers(
                 for: configuration,
                 expectedBufferSize: actualAppliedBufferSize,
@@ -650,8 +656,17 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         stagedOutputRingCapacityFrames = 0
         runtimeStateLock.unlock()
 
+        if !stagedExitedCleanly {
+            detachedWedgedStagedResources.append(contentsOf: stagedOutputGroups)
+            if let workgroup = outputDeviceWorkgroup {
+                detachedWedgedStagedResources.append(workgroup)
+            }
+            detachedWedgedStagedResources.append(stagedOutputWakeup)
+            stagedOutputWakeup = AudioWorkerWakeup()
+        }
         stagedOutputGroups.removeAll()
         outputDeviceWorkgroup = nil
+        activeHardwareBufferSize = 0
 
         for pointer in captureChannelBuffers {
             pointer.deallocate()
@@ -777,7 +792,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         }
     }
 
-    private func prepareStagedOutputBuffers(outputChannelCount: Int) throws {
+    private func prepareStagedOutputBuffers(
+        outputChannelCount: Int,
+        hardwareBufferSize: Int
+    ) throws {
         stagedOutputGroups.removeAll()
         runtimeStateLock.lock()
         stagedOutputRingCapacityFrames = 0
@@ -789,11 +807,11 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         var groups: [StagedOutputChannelGroup] = []
         if !bufferedTrackRuntimes.isEmpty {
             let bufferedProcessing = bufferedTrackRuntimes.reduce(0) { max($0, $1.processingFrames) }
-            let bufferedPreroll = max(configuration.bufferSize * 2, bufferedProcessing)
+            let bufferedPreroll = max(hardwareBufferSize * 2, bufferedProcessing)
             let group = try StagedOutputChannelGroup(
                 tracks: bufferedTrackRuntimes,
                 outputChannelCount: outputChannelCount,
-                hardwareBufferSize: configuration.bufferSize,
+                hardwareBufferSize: hardwareBufferSize,
                 prerollFrames: bufferedPreroll
             )
             if !group.rings.isEmpty {
@@ -803,13 +821,13 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         if !broadcastTrackRuntimes.isEmpty {
             let broadcastProcessing = broadcastTrackRuntimes.reduce(0) { max($0, $1.processingFrames) }
             let broadcastPreroll = max(
-                configuration.bufferSize * 2,
+                hardwareBufferSize * 2,
                 broadcastProcessing * max(1, configuration.latencyBufferSettings.broadcastPrerollMultiplier)
             )
             let group = try StagedOutputChannelGroup(
                 tracks: broadcastTrackRuntimes,
                 outputChannelCount: outputChannelCount,
-                hardwareBufferSize: configuration.bufferSize,
+                hardwareBufferSize: hardwareBufferSize,
                 prerollFrames: broadcastPreroll
             )
             if !group.rings.isEmpty {
@@ -1057,12 +1075,17 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         }
 
         let bytes = UInt32(frameCount * MemoryLayout<Float>.size)
-        for bufferIndex in 0..<outputBuffers.count {
-            let capacityBytes = outputBuffers[bufferIndex].mDataByteSize
-            guard capacityBytes == 0 || capacityBytes >= bytes else {
-                let safeFrames = Int(capacityBytes) / MemoryLayout<Float>.size
-                if safeFrames > 0, let destination = outputBuffers[bufferIndex].mData?.assumingMemoryBound(to: Float.self) {
-                    clearAudioBuffer(destination, frameCount: safeFrames)
+        for bufferIndex in 0..<outputBuffers.count where outputBuffers[bufferIndex].mData != nil {
+            if outputBuffers[bufferIndex].mDataByteSize < bytes {
+                for clearIndex in 0..<outputBuffers.count {
+                    let safeFrames = min(
+                        frameCount,
+                        Int(outputBuffers[clearIndex].mDataByteSize) / MemoryLayout<Float>.size
+                    )
+                    if safeFrames > 0,
+                       let destination = outputBuffers[clearIndex].mData?.assumingMemoryBound(to: Float.self) {
+                        clearAudioBuffer(destination, frameCount: safeFrames)
+                    }
                 }
                 recordDroppedFrames(inNumberFrames)
                 return kAudioUnitErr_TooManyFramesToProcess
@@ -1257,12 +1280,15 @@ private extension MultiTrackAudioHostController {
     }
 
     func stagedOutputWorkerLoop() {
-        guard let configuration, !stagedOutputGroups.isEmpty else { return }
+        let frames = activeHardwareBufferSize > 0 ? activeHardwareBufferSize : (configuration?.bufferSize ?? 0)
+        let groups = stagedOutputGroups
+        let wakeup = stagedOutputWakeup
+        let workgroup = outputDeviceWorkgroup
+        guard frames > 0, !groups.isEmpty else { return }
         promoteCurrentThreadToAudioWorkerQoS(QOS_CLASS_USER_INTERACTIVE)
-        let frames = configuration.bufferSize
         let requestedFrames = UInt32(frames)
 
-        withAudioWorkgroup(outputDeviceWorkgroup) {
+        withAudioWorkgroup(workgroup) {
             while shouldStagedOutputWorkerContinue() && !Thread.current.isCancelled {
                 // Permanent exit: a non-zero flag means the engine was
                 // invalidated (e.g. device change) and must be restarted.
@@ -1271,7 +1297,7 @@ private extension MultiTrackAudioHostController {
                 }
 
                 var didWork = false
-                for group in stagedOutputGroups {
+                for group in groups {
                     let hasRingSpace = group.rings.allSatisfy {
                         $0.availableWrite() >= requestedFrames
                     }
@@ -1324,7 +1350,7 @@ private extension MultiTrackAudioHostController {
                 if didWork {
                     signalBufferedWorkersWaitingForOutputSpace()
                 } else {
-                    stagedOutputWakeup.wait()
+                    wakeup.wait()
                 }
             }
         }
@@ -1520,6 +1546,10 @@ private extension MultiTrackAudioHostController {
 
     @MainActor
     func closePluginEditorWindowsOnMainActor() {
+        // Close the editor gate immediately on MainActor so any in-flight
+        // `openPluginEditor` awaiting AU view creation cannot open a window
+        // after this sweep while `beginStop` runs asynchronously.
+        isAcceptingEditorsFlag.store(0)
         for (editorKey, windowController) in pluginEditorWindows {
             if let session = pluginEditorSessions[editorKey] {
                 session.invalidate()

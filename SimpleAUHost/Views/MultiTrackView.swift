@@ -290,12 +290,12 @@ struct MultiTrackView: View {
             queue: .main
         ) { [weak panel] _ in
             Task { @MainActor in
-                if let observer = tuningPopoutCloseObserver {
-                    NotificationCenter.default.removeObserver(observer)
-                    tuningPopoutCloseObserver = nil
-                }
                 panel?.contentViewController = nil
                 if tuningPopoutPanel === panel {
+                    if let observer = tuningPopoutCloseObserver {
+                        NotificationCenter.default.removeObserver(observer)
+                        tuningPopoutCloseObserver = nil
+                    }
                     tuningPopoutPanel = nil
                 }
             }
@@ -415,6 +415,8 @@ struct MultiTrackView: View {
         Task {
             do {
                 try await viewModel.loadSessionAsync(from: url)
+            } catch is CancellationError {
+                return
             } catch {
                 viewModel.statusMessage = error.localizedDescription
             }

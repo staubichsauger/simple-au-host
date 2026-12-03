@@ -29,6 +29,8 @@ extension MultiTrackViewModel {
             if startupSavedSessionSelection == .specific && opensStartupSpecificSessionAsTemplate {
                 openCurrentSessionAsTemplate()
             }
+        } catch is CancellationError {
+            return
         } catch {
             statusMessage = "Failed to load startup show \(sessionDisplayName(for: startupURL)): \(error.localizedDescription)"
         }
@@ -48,6 +50,8 @@ extension MultiTrackViewModel {
                     self.openCurrentSessionAsTemplate()
                 }
                 self.startEngine()
+            } catch is CancellationError {
+                return
             } catch {
                 self.statusMessage = "Failed to reload \(self.sessionDisplayName(for: retryContext.sessionURL)): \(error.localizedDescription)"
             }
@@ -56,6 +60,8 @@ extension MultiTrackViewModel {
 
     func createNewSession() {
         guard !isRunning else { return }
+        sessionLoadAttemptToken &+= 1
+        sessionLoadGeneration &+= 1
         isApplyingSessionState = true
         selectedAudioDeviceID = inputDevices.first?.id
         selectedBufferSize = DefaultBufferSizes.preferredHardwareBufferSize(from: availableBufferSizes) ?? DefaultBufferSizes.hardwareFrames
@@ -76,6 +82,7 @@ extension MultiTrackViewModel {
         sessionWarnings = []
         statusMessage = "Ready."
         isApplyingSessionState = false
+        sessionEditRevision &+= 1
         hasUnsavedChanges = false
     }
 
@@ -107,6 +114,7 @@ extension MultiTrackViewModel {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(sessionFile)
         try data.write(to: url, options: .atomic)
+        captureLivePluginStates(marksSessionDirty: false)
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
         sessionReloadRetryContext = SessionReloadRetryContext(sessionURL: url, reopensAsTemplate: false)
@@ -126,7 +134,7 @@ extension MultiTrackViewModel {
     }
 
     func saveSessionAsync(to url: URL) async throws {
-        let sessionFile = makeSessionFile(marksSessionDirty: false)
+        let sessionFile = makeSessionFile()
         let savedEditRevision = sessionEditRevision
         let savedLoadGeneration = sessionLoadGeneration
         try await Task.detached(priority: .userInitiated) {
@@ -142,6 +150,7 @@ extension MultiTrackViewModel {
             return
         }
 
+        captureLivePluginStates(marksSessionDirty: false)
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
         sessionReloadRetryContext = SessionReloadRetryContext(sessionURL: url, reopensAsTemplate: false)
@@ -169,8 +178,8 @@ extension MultiTrackViewModel {
     }
 
     func loadSessionAsync(from url: URL) async throws {
-        sessionLoadGeneration &+= 1
-        let loadGeneration = sessionLoadGeneration
+        sessionLoadAttemptToken &+= 1
+        let attemptToken = sessionLoadAttemptToken
         let (session, sessions) = try await Task.detached(priority: .userInitiated) {
             let data = try Data(contentsOf: url)
             let decodedSession: MultiTrackSessionFile
@@ -184,10 +193,11 @@ extension MultiTrackViewModel {
             return (decodedSession, managed)
         }.value
 
-        guard loadGeneration == sessionLoadGeneration, !isRunning else {
+        guard attemptToken == sessionLoadAttemptToken, !isRunning else {
             throw CancellationError()
         }
 
+        sessionLoadGeneration &+= 1
         sessionDeviceResolutionAlert = nil
         applySession(session, sourceURL: url)
         recordLastSavedSessionURL(url)
@@ -349,17 +359,37 @@ extension MultiTrackViewModel {
         broadcastPrerollMultiplier = latencyBufferSettings.broadcastPrerollMultiplier
     }
 
-    func makeSessionFile(marksSessionDirty: Bool = false) -> MultiTrackSessionFile {
-        captureLivePluginStates(marksSessionDirty: marksSessionDirty)
+    func makeSessionFile() -> MultiTrackSessionFile {
+        // Snapshot live plugin states into a local copy without mutating `tracks`
+        // so a failed write cannot mask unsaved live plugin edits.
+        let snapshotTracks = tracksWithLivePluginStates()
         return MultiTrackSessionFile(
             name: currentSessionURL.map(sessionDisplayName(for:)) ?? currentSessionName,
             inputDeviceUID: selectedInputDevice?.uid,
             outputDeviceUID: selectedOutputDevice?.uid,
             bufferSize: selectedBufferSize,
             latencyBufferSettings: latencyBufferSettings,
-            tracks: tracks,
+            tracks: snapshotTracks,
             tuneState: tuneState.normalized
         )
+    }
+
+    private func tracksWithLivePluginStates() -> [MultiTrackTrackConfiguration] {
+        guard isRunning else { return tracks }
+        let pluginStates = controller.pluginStateSnapshot()
+        guard !pluginStates.isEmpty else { return tracks }
+        var updatedTracks = tracks
+        for index in updatedTracks.indices {
+            let trackID = updatedTracks[index].id
+            guard let pluginStateMap = pluginStates[trackID] else { continue }
+            for pluginIndex in updatedTracks[index].plugins.indices {
+                let pluginID = updatedTracks[index].plugins[pluginIndex].id
+                if let pluginState = pluginStateMap[pluginID] {
+                    updatedTracks[index].plugins[pluginIndex].pluginStateData = pluginState
+                }
+            }
+        }
+        return updatedTracks
     }
 
     func captureLivePluginStates(marksSessionDirty: Bool = true) {

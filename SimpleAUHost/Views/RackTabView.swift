@@ -563,7 +563,8 @@ struct RackTabView: View {
         case .mono:
             return "Ch \(startChannel)"
         case .stereo:
-            return "\(startChannel)/\(startChannel + 1)"
+            let secondChannel = startChannel < Int.max ? startChannel + 1 : startChannel
+            return "\(startChannel)/\(secondChannel)"
         }
     }
 
