@@ -315,7 +315,7 @@ struct MultiTrackView: View {
     private func configureCloseHandling() {
         closeCoordinator.updateHandler(
             .init(
-                hasUnsavedChanges: { viewModel.hasUnsavedChanges },
+                hasUnsavedChanges: { viewModel.hasUnsavedChangesIncludingLivePlugins() },
                 documentName: { viewModel.currentSessionName },
                 save: { saveCurrentSessionForClose() }
             )

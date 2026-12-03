@@ -102,10 +102,10 @@ extension MultiTrackViewModel {
 
     /// Synchronous save for the close flow and Save As panel; see `saveSession()`.
     func saveSession(to url: URL) throws {
-        captureLivePluginStates()
+        let sessionFile = makeSessionFile()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(makeSessionFile())
+        let data = try encoder.encode(sessionFile)
         try data.write(to: url, options: .atomic)
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
@@ -114,7 +114,7 @@ extension MultiTrackViewModel {
         currentSessionName = sessionDisplayName(for: url)
         recordLastSavedSessionURL(url)
         hasUnsavedChanges = false
-        try refreshManagedSessions()
+        try? refreshManagedSessions()
         statusMessage = "Saved \(currentSessionName)."
     }
 
@@ -126,8 +126,8 @@ extension MultiTrackViewModel {
     }
 
     func saveSessionAsync(to url: URL) async throws {
-        captureLivePluginStates()
         let sessionFile = makeSessionFile()
+        let savedEditRevision = sessionEditRevision
         try await Task.detached(priority: .userInitiated) {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -141,10 +141,14 @@ extension MultiTrackViewModel {
         sessionDeviceResolutionAlert = nil
         currentSessionName = sessionDisplayName(for: url)
         recordLastSavedSessionURL(url)
-        hasUnsavedChanges = false
-        managedSessions = try await Task.detached(priority: .userInitiated) {
+        if sessionEditRevision == savedEditRevision {
+            hasUnsavedChanges = false
+        }
+        if let refreshed = try? await Task.detached(priority: .userInitiated, operation: {
             try SAHManagedSessionStore.managedSessions()
-        }.value
+        }).value {
+            managedSessions = refreshed
+        }
         statusMessage = "Saved \(currentSessionName)."
     }
 
@@ -158,6 +162,8 @@ extension MultiTrackViewModel {
     }
 
     func loadSessionAsync(from url: URL) async throws {
+        sessionLoadGeneration &+= 1
+        let loadGeneration = sessionLoadGeneration
         let (session, sessions) = try await Task.detached(priority: .userInitiated) {
             let data = try Data(contentsOf: url)
             let decodedSession: MultiTrackSessionFile
@@ -167,11 +173,13 @@ extension MultiTrackViewModel {
                 throw AudioHostError("Failed to read the multi-track session file: \(error.localizedDescription)")
             }
             try decodedSession.validateFormatVersion()
-            return (
-                decodedSession,
-                try SAHManagedSessionStore.managedSessions()
-            )
+            let managed = (try? SAHManagedSessionStore.managedSessions()) ?? []
+            return (decodedSession, managed)
         }.value
+
+        guard loadGeneration == sessionLoadGeneration, !isRunning else {
+            return
+        }
 
         sessionDeviceResolutionAlert = nil
         applySession(session, sourceURL: url)

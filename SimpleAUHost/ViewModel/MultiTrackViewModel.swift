@@ -94,6 +94,11 @@ final class MultiTrackViewModel: ObservableObject {
     var copiedTrackProcessing: CopiedTrackProcessing?
     private var persistenceCancellables = Set<AnyCancellable>()
     var isApplyingSessionState = false
+    var sessionEditRevision: UInt64 = 0
+    var sessionLoadGeneration: UInt64 = 0
+    private var isLoadingCatalog = false
+    private var needsCatalogReload = false
+    private var isStoppingEngine = false
     var hasAppliedStartupSessionPreference = false
     private var hasAppliedStartupEnginePreference = false
     var isCurrentSessionStartupTemplate = false
@@ -250,18 +255,37 @@ final class MultiTrackViewModel: ObservableObject {
     }
 
     func loadAsync() async {
+        if isLoadingCatalog {
+            needsCatalogReload = true
+            return
+        }
+        isLoadingCatalog = true
+        defer { isLoadingCatalog = false }
+
+        repeat {
+            needsCatalogReload = false
+            await performCatalogLoadOnce()
+        } while needsCatalogReload
+    }
+
+    private func performCatalogLoadOnce() async {
         let existingHasUnsavedChanges = hasUnsavedChanges
+        let existingEditRevision = sessionEditRevision
+        let wasBusy = isBusy
         isBusy = true
-        defer { isBusy = false }
+        defer {
+            if !wasBusy && !isStoppingEngine {
+                isBusy = false
+            }
+        }
 
         do {
             let (allDevices, availablePlugins, sessions) = try await Task.detached(priority: .userInitiated) { [catalog] in
-                _ = try SAHManagedSessionStore.ensureDirectories()
-                return (
-                    try catalog.availableDevices(),
-                    try catalog.availablePlugins(),
-                    try SAHManagedSessionStore.managedSessions()
-                )
+                _ = try? SAHManagedSessionStore.ensureDirectories()
+                let devices = try catalog.availableDevices()
+                let plugins = try catalog.availablePlugins()
+                let managed = (try? SAHManagedSessionStore.managedSessions()) ?? []
+                return (devices, plugins, managed)
             }.value
 
             isApplyingSessionState = true
@@ -296,7 +320,9 @@ final class MultiTrackViewModel: ObservableObject {
             }
             statusMessage = isRunning ? "Running." : "Ready."
             isApplyingSessionState = false
-            hasUnsavedChanges = existingHasUnsavedChanges
+            if sessionEditRevision == existingEditRevision {
+                hasUnsavedChanges = existingHasUnsavedChanges
+            }
         } catch {
             isApplyingSessionState = false
             statusMessage = error.localizedDescription
@@ -576,7 +602,11 @@ final class MultiTrackViewModel: ObservableObject {
 
             do {
                 let configuration = try self.makeConfiguration()
-                try self.controller.start(configuration: configuration)
+                self.statusMessage = "Starting audio engine..."
+                let controller = self.controller
+                try await Task.detached(priority: .userInitiated) {
+                    try controller.start(configuration: configuration)
+                }.value
                 _ = try self.controller.setTuneBypassed(!self.tuneState.isEnabled)
                 _ = try self.controller.applyTuneKeySelection(self.tuneState.appliedKey.normalized)
                 self.syncTuneStrengthSelectionsFromRunningEngine()
@@ -593,7 +623,10 @@ final class MultiTrackViewModel: ObservableObject {
                 self.startupDropoutResetTask = nil
                 self.refreshPublishedTelemetry()
                 self.clearEmbeddedPluginEditor()
-                self.controller.stop()
+                let controller = self.controller
+                await Task.detached(priority: .userInitiated) {
+                    controller.stop()
+                }.value
                 self.isRunning = false
                 self.trackPluginLatencyFrames = [:]
                 self.presentStartFailureAlert(messages: [error.localizedDescription])
@@ -646,6 +679,8 @@ final class MultiTrackViewModel: ObservableObject {
         finalStatusMessage: String,
         interimStatusMessage: String = "Stopping..."
     ) {
+        guard !isStoppingEngine else { return }
+        isStoppingEngine = true
         clearEmbeddedPluginEditor()
         controller.closePluginEditorWindows()
         audioDropoutMonitorTask?.cancel()
@@ -654,7 +689,6 @@ final class MultiTrackViewModel: ObservableObject {
         startupDropoutResetTask = nil
         refreshPublishedTelemetry()
         captureLivePluginStates()
-        controller.beginStop()
         isRunning = false
         isBusy = true
         trackPluginLatencyFrames = [:]
@@ -663,14 +697,36 @@ final class MultiTrackViewModel: ObservableObject {
         let controller = self.controller
         Task { [weak self, controller] in
             await Task.detached(priority: .userInitiated) {
+                controller.beginStop()
                 controller.joinStopped()
             }.value
 
             guard let self else { return }
             self.refreshPublishedTelemetry()
+            self.isStoppingEngine = false
             self.isBusy = false
             self.statusMessage = finalStatusMessage
         }
+    }
+
+    func hasUnsavedChangesIncludingLivePlugins() -> Bool {
+        if hasUnsavedChanges {
+            return true
+        }
+        guard isRunning else {
+            return false
+        }
+        let liveStatesByTrackID = controller.pluginStateSnapshot()
+        for track in tracks {
+            guard let liveStatesByInsertID = liveStatesByTrackID[track.id] else { continue }
+            for insert in track.plugins {
+                if let liveData = liveStatesByInsertID[insert.id],
+                   liveData != insert.pluginStateData {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     func addTrack(layout: TrackChannelLayout) {
@@ -1026,6 +1082,7 @@ private extension MultiTrackViewModel {
 
     func markSessionAsEdited() {
         guard !isApplyingSessionState else { return }
+        sessionEditRevision &+= 1
         hasUnsavedChanges = true
     }
 
