@@ -240,7 +240,9 @@ struct MultiTrackView: View {
     private var engineStatusView: some View {
         HStack(spacing: 6) {
             StatusDot(color: engineStatusColor)
-            Text(viewModel.isRunning ? "Running" : viewModel.statusMessage.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+            // Always the latest message (it reads "Running" after start), so live failures such
+            // as rejected presets stay visible; the light carries the engine state.
+            Text(viewModel.statusMessage.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
                 .font(.system(size: 11))
                 .foregroundStyle(StudioTheme.secondaryText)
                 .lineLimit(1)

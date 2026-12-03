@@ -507,15 +507,17 @@ final class MultiTrackViewModel: ObservableObject {
     }
 
     func availableOutputStartChannels(for track: MultiTrackTrackConfiguration) -> [Int] {
-        guard let selectedOutputDevice else { return track.isOutputAssigned ? [track.outputStartChannel] : [] }
-        let maxStart = max(1, selectedOutputDevice.outputChannelCount - track.channelCount + 1)
+        let current = track.isOutputAssigned ? [track.outputStartChannel] : []
+        guard let selectedOutputDevice else { return current }
+        let maxStart = selectedOutputDevice.outputChannelCount - track.channelCount + 1
+        // A device with fewer outputs than the layout needs offers no placement at all.
+        guard maxStart >= 1 else { return current }
         let availableChannels = Array(1...maxStart).filter { candidate in
             outputChannelsAreAvailable(
                 for: sanitizedTrack(track),
                 proposedStartChannel: candidate
             )
         }
-        let current = track.isOutputAssigned ? [track.outputStartChannel] : []
         return Array(Set(availableChannels + current)).sorted()
     }
 
@@ -774,9 +776,11 @@ final class MultiTrackViewModel: ObservableObject {
             layout: layout
         )
         if let selectedOutputDevice {
+            // Allocate against the positions existing tracks will have after sanitizing for this
+            // device, otherwise clamping them afterwards could collide with the chosen output.
             if let start = MultiTrackValidation.firstFreeOutputStartChannel(
                 for: track,
-                tracks: tracks,
+                tracks: tracks.map(sanitizedTrack),
                 outputDevice: selectedOutputDevice
             ) {
                 track.outputStartChannel = start

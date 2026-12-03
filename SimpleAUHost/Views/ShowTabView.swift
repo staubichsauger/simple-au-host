@@ -35,8 +35,12 @@ struct ShowTabView: View {
     private var statusSection: some View {
         StudioSection("Status") {
             VStack(alignment: .leading, spacing: 0) {
-                StudioReadout(label: "Engine", value: viewModel.isRunning ? "Running" : viewModel.statusMessage.trimmingCharacters(in: CharacterSet(charactersIn: ".")),
-                              tint: viewModel.isRunning ? StudioTheme.success : StudioTheme.strongText)
+                StudioReadout(
+                    label: "Engine",
+                    value: viewModel.isRunning ? "Running" : "Stopped",
+                    tint: viewModel.isRunning ? StudioTheme.success : StudioTheme.strongText
+                )
+                StudioReadout(label: "Status", value: viewModel.statusMessage.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
                 StudioReadout(label: "Tracks", value: "\(viewModel.tracks.filter(\.isEnabled).count) of \(viewModel.tracks.count) enabled")
 
                 if !issues.isEmpty {
