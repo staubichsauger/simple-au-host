@@ -93,6 +93,10 @@ enum MultiTrackValidation {
             return "\(track.name) has an invalid output channel range for the selected interface."
         }
 
+        guard track.isOutputAssigned else {
+            return "\(track.name) has no output channel."
+        }
+
         for insert in track.plugins {
             if let pluginID = insert.pluginID, !availablePluginIDs.contains(pluginID) {
                 return "\(track.name): plugin not installed."
@@ -107,7 +111,7 @@ enum MultiTrackValidation {
     ) -> String? {
         var channelOwners: [Int: String] = [:]
 
-        for track in tracks where track.isEnabled {
+        for track in tracks where track.isEnabled && track.isOutputAssigned {
             guard track.outputStartChannel >= 1,
                   track.outputStartChannel <= Int.max - track.channelCount else {
                 return "\(track.name) has an invalid output channel range."
@@ -135,7 +139,7 @@ enum MultiTrackValidation {
         }
         let proposedRange = proposedStartChannel..<(proposedStartChannel + track.channelCount)
 
-        for otherTrack in tracks where otherTrack.id != track.id && otherTrack.isEnabled {
+        for otherTrack in tracks where otherTrack.id != track.id && otherTrack.isEnabled && otherTrack.isOutputAssigned {
             guard otherTrack.outputStartChannel >= 1,
                   otherTrack.outputStartChannel <= Int.max - otherTrack.channelCount else {
                 continue
@@ -147,5 +151,36 @@ enum MultiTrackValidation {
         }
 
         return true
+    }
+
+    /// First output start channel for `track` that overlaps no other track. Channels used only by
+    /// disabled tracks are a fallback, so re-enabling those tracks stays conflict-free when possible.
+    /// Returns nil when every placement would conflict with an enabled track.
+    static func firstFreeOutputStartChannel(
+        for track: MultiTrackTrackConfiguration,
+        tracks: [MultiTrackTrackConfiguration],
+        outputDevice: AudioDeviceInfo
+    ) -> Int? {
+        let maxStart = outputDevice.outputChannelCount - track.channelCount + 1
+        guard maxStart >= 1 else { return nil }
+
+        let others = tracks.filter { $0.id != track.id && $0.isOutputAssigned }
+
+        func isFree(_ start: Int, against blockers: [MultiTrackTrackConfiguration]) -> Bool {
+            let proposed = start..<(start + track.channelCount)
+            return !blockers.contains { other in
+                guard other.outputStartChannel >= 1,
+                      other.outputStartChannel <= Int.max - other.channelCount else {
+                    return false
+                }
+                return proposed.overlaps(other.outputStartChannel..<(other.outputStartChannel + other.channelCount))
+            }
+        }
+
+        if let start = (1...maxStart).first(where: { isFree($0, against: others) }) {
+            return start
+        }
+        let enabledOthers = others.filter(\.isEnabled)
+        return (1...maxStart).first { isFree($0, against: enabledOthers) }
     }
 }

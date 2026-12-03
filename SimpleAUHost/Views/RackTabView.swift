@@ -28,9 +28,6 @@ struct RackTabView: View {
     @State private var selectedRackTrackID: UUID?
     @State private var selectedRackPluginID: UUID?
     @State private var rackPluginSelectionRequest: RackTabPluginSelectionRequest?
-    @State private var showsAddTuneSongSheet = false
-    @State private var draftTuneSongTitle = ""
-    @State private var draftTuneSongKey = TuneKeySelection()
 
     var body: some View {
         HSplitView {
@@ -68,14 +65,6 @@ struct RackTabView: View {
         .onChange(of: viewModel.isRunning) { _, _ in
             refreshEmbeddedPluginPane()
         }
-        .sheet(isPresented: $showsAddTuneSongSheet) {
-            TuneAddSongSheet(
-                title: $draftTuneSongTitle,
-                key: $draftTuneSongKey,
-                onCancel: dismissAddTuneSongSheet,
-                onConfirm: confirmAddTuneSong
-            )
-        }
         .sheet(item: $rackPluginSelectionRequest) { request in
             RackPluginSelectionSheet(
                 title: request.insertTitle,
@@ -92,114 +81,99 @@ struct RackTabView: View {
         }
     }
 
+    // MARK: Strip board
+
     private var rackStripBoard: some View {
         ScrollView(.horizontal, showsIndicators: true) {
-            LazyHStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 0) {
                 ForEach($viewModel.tracks) { $track in
                     rackStrip($track)
-                        .frame(width: 176)
+                        .frame(width: 188)
+                    Hairline(axis: .vertical)
                 }
 
-                rackAddTrackStrip
-                    .frame(width: 176)
+                rackAddTrackColumn
             }
             .frame(maxHeight: .infinity, alignment: .topLeading)
-            .padding(.horizontal, 2)
-            .padding(.vertical, 2)
         }
+        .background(StudioTheme.background)
     }
 
-    private var rackAddTrackStrip: some View {
-        VStack(spacing: 8) {
-            addMonoTrackButton
-            addStereoTrackButton
-            Spacer(minLength: 0)
+    /// Slim ghost strip after the last track: the whole column is the target, and the new
+    /// track appears exactly where the button was.
+    private var rackAddTrackColumn: some View {
+        Button {
+            viewModel.addTrack()
+            selectedRackTrackID = viewModel.tracks.last?.id
+            selectedRackPluginID = nil
+        } label: {
+            VStack {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(height: 22)
+                    .padding(.top, 10)
+                Spacer(minLength: 0)
+            }
+            .frame(width: 40)
+            .frame(maxHeight: .infinity)
         }
-        .padding(10)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.black.opacity(0.12))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.white.opacity(0.06), lineWidth: 1)
-        )
+        .buttonStyle(AddTrackColumnButtonStyle())
+        .disabled(viewModel.isRunning)
+        .keyboardShortcut("t", modifiers: .command)
+        .help("Add Track (⌘T)")
     }
+
+    // MARK: Inspector
 
     private var rackInspectorPane: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(rackInspectorTitle)
-                        .font(.system(size: 14, weight: .semibold, design: .default))
-                        .foregroundStyle(StudioTheme.strongText)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Picker("Inspector", selection: $rackInspectorMode) {
+                    Image(systemName: "dial.medium").help("Plugin Editor").tag(RackTabInspectorMode.plugin)
+                    Image(systemName: "tuningfork").help("Tune Control").tag(RackTabInspectorMode.tuning)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
 
+                HStack(spacing: 6) {
+                    Text(rackInspectorTitle)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(StudioTheme.strongText)
                     if let rackInspectorSubtitle {
                         Text(rackInspectorSubtitle)
-                            .font(.system(size: 11, weight: .regular, design: .default))
+                            .font(.system(size: 12))
                             .foregroundStyle(StudioTheme.mutedText)
-                            .lineLimit(2)
                     }
                 }
+                .lineLimit(1)
 
                 Spacer(minLength: 0)
-
-                HStack(spacing: 4) {
-                    ForEach(RackTabInspectorMode.allCases) { mode in
-                        Button {
-                            rackInspectorMode = mode
-                        } label: {
-                            Text(mode.rawValue)
-                                .font(.system(size: 10, weight: .medium, design: .default))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .fill(rackInspectorMode == mode ? Color.white.opacity(0.08) : Color.white.opacity(0.03))
-                                )
-                                .foregroundStyle(rackInspectorMode == mode ? StudioTheme.accent : StudioTheme.mutedText)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
 
                 Button {
                     popOutCurrentInspector()
                 } label: {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 11))
+                    Image(systemName: "macwindow.on.rectangle")
                 }
-                .buttonStyle(StudioSecondaryButtonStyle())
+                .buttonStyle(StudioIconButtonStyle())
+                .help("Open in Separate Window")
                 .disabled(!canPopOutInspector)
-
-                Button {
-                    showsEmbeddedPluginPane = false
-                } label: {
-                    Image(systemName: "sidebar.right")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(StudioSecondaryButtonStyle())
             }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+
+            Hairline()
 
             rackInspectorBody
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(StudioTheme.panelFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(StudioTheme.panelStroke, lineWidth: 1)
-        )
+        .background(StudioTheme.surface)
     }
 
     private var rackInspectorTitle: String {
         switch rackInspectorMode {
         case .plugin:
-            selectedTrack?.name ?? "Plugin View"
+            selectedTrack?.name ?? "Plugin"
         case .tuning:
             "Tune Control"
         }
@@ -208,7 +182,7 @@ struct RackTabView: View {
     private var rackInspectorSubtitle: String? {
         switch rackInspectorMode {
         case .plugin:
-            selectedPluginInfo?.name ?? "No insert selected"
+            selectedPluginInfo?.name
         case .tuning:
             nil
         }
@@ -230,280 +204,232 @@ struct RackTabView: View {
                 viewModel: viewModel,
                 songSummary: selectedTuneSongSummary,
                 showMissingInsertHint: true,
-                showsEditableSongRows: true,
-                onAddSong: presentAddTuneSongSheet
+                showsEditableSongRows: true
             )
-            .padding(.bottom, 4)
+            .padding(StudioTheme.gutter)
         }
     }
 
     @ViewBuilder
     private var embeddedPluginBody: some View {
-        if !viewModel.isRunning {
-            embeddedPluginPlaceholder(
-                title: "Engine Stopped",
-                detail: "Start audio to view editor"
-            )
+        if selectedTrack == nil {
+            StudioEmptyState(systemImage: "slider.vertical.3", message: "Add a track to start")
+        } else if selectedPlugin == nil {
+            StudioEmptyState(systemImage: "square.stack.3d.up", message: "No inserts on this track") {
+                if let track = selectedTrack {
+                    Button("Add Insert") {
+                        addInsert(to: track.id)
+                    }
+                    .buttonStyle(StudioSecondaryButtonStyle())
+                    .disabled(viewModel.isRunning)
+                }
+            }
         } else if selectedPlugin?.pluginID == nil {
-            embeddedPluginPlaceholder(
-                title: "Empty Insert",
-                detail: "Choose a plugin"
-            )
+            StudioEmptyState(systemImage: "square.dashed", message: "Empty insert") {
+                if let track = selectedTrack, let plugin = selectedPlugin {
+                    Button("Choose Plugin…") {
+                        openPluginSelection(
+                            trackID: track.id,
+                            insertID: plugin.id,
+                            insertTitle: "Insert",
+                            emptyTitle: "None"
+                        )
+                    }
+                    .buttonStyle(StudioSecondaryButtonStyle())
+                    .disabled(viewModel.isRunning)
+                }
+            }
+        } else if !viewModel.isRunning {
+            StudioEmptyState(systemImage: "power", message: "Editors open while the engine runs") {
+                Button {
+                    viewModel.toggleStartStop()
+                } label: {
+                    Label("Start", systemImage: "play.fill")
+                }
+                .buttonStyle(StudioSecondaryButtonStyle())
+                .disabled(viewModel.isBusy)
+            }
         } else if let session = viewModel.embeddedPluginEditorSession {
             EmbeddedPluginEditorContainer(viewController: session.viewController)
                 .background(Color.black.opacity(0.4))
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(Color.white.opacity(0.05), lineWidth: 1)
-                )
         } else {
-            embeddedPluginPlaceholder(
-                title: "Loading Editor…",
-                detail: nil
-            )
+            StudioEmptyState(systemImage: "hourglass", message: "Loading editor…")
         }
     }
 
-    private func embeddedPluginPlaceholder(title: String, detail: String?) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: "dial.medium")
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(StudioTheme.mutedText)
-
-            Text(title)
-                .font(.system(size: 14, weight: .semibold, design: .default))
-                .foregroundStyle(StudioTheme.strongText)
-
-            if let detail {
-                Text(detail)
-                    .font(.system(size: 11, weight: .regular, design: .default))
-                    .foregroundStyle(StudioTheme.mutedText)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 260)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.black.opacity(0.18))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color.white.opacity(0.05), lineWidth: 1)
-        )
-    }
+    // MARK: Strip
 
     private func rackStrip(_ track: Binding<MultiTrackTrackConfiguration>) -> some View {
         let value = track.wrappedValue
         let isSelectedTrack = selectedTrack?.id == value.id
 
-        return VStack(alignment: .leading, spacing: 8) {
-            rackStripHeaderContainer(track, value: value, isSelectedTrack: isSelectedTrack)
+        return VStack(alignment: .leading, spacing: 0) {
+            rackStripHeader(track, value: value)
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+
+            VStack(alignment: .leading, spacing: 2) {
+                rackLayoutControl(track, value: value)
+                rackInputControl(track)
+                rackOutputControl(track)
+                rackModeControl(track)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
+            .opacity(value.isEnabled ? 1 : 0.45)
+
+            Hairline()
+
             rackInsertSection(track, value: value)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 6)
+                .opacity(value.isEnabled ? 1 : 0.45)
 
             Spacer(minLength: 0)
-
-            rackStripFooter(track, value: value)
         }
-        .padding(8)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.black.opacity(0.18))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isSelectedTrack ? StudioTheme.accent.opacity(0.40) : Color.white.opacity(0.06), lineWidth: 1)
-        )
-    }
-
-    private func rackStripHeaderContainer(
-        _ track: Binding<MultiTrackTrackConfiguration>,
-        value: MultiTrackTrackConfiguration,
-        isSelectedTrack: Bool
-    ) -> some View {
-        rackStripHeader(track, value: value, isSelectedTrack: isSelectedTrack)
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isSelectedTrack ? Color.white.opacity(0.07) : Color.white.opacity(0.03))
-            )
-            .onTapGesture {
-                selectedRackTrackID = value.id
-                if selectedPlugin(for: value) == nil {
-                    selectedRackPluginID = value.plugins.first?.id
-                }
-            }
-    }
-
-    private func rackInsertSection(
-        _ track: Binding<MultiTrackTrackConfiguration>,
-        value: MultiTrackTrackConfiguration
-    ) -> some View {
-        VStack(spacing: 6) {
-            ForEach(Array(track.plugins.enumerated()), id: \.element.id) { index, plugin in
-                rackInsertSlot(trackID: value.id, plugin: plugin, index: index)
-            }
-
-            Button {
-                viewModel.addPluginInsert(to: value.id)
-                selectedRackTrackID = value.id
-                selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.last?.id
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("Add Plugin")
-                        .font(.system(size: 10, weight: .medium, design: .default))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.white.opacity(0.03))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .stroke(Color.white.opacity(0.05), lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(StudioTheme.mutedText)
-            .disabled(viewModel.isRunning)
+        .background(isSelectedTrack ? Color.white.opacity(0.025) : Color.clear)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(isSelectedTrack ? StudioTheme.accent : .clear)
+                .frame(height: 2)
         }
-    }
-
-    private func rackInsertSlot(
-        trackID: UUID,
-        plugin: Binding<MultiTrackTrackConfiguration.PluginInsert>,
-        index: Int
-    ) -> some View {
-        let isSelected = selectedRackTrackID == trackID && selectedRackPluginID == plugin.wrappedValue.id
-        let pluginID = plugin.wrappedValue.id
-        let insertCount = viewModel.tracks.first(where: { $0.id == trackID })?.plugins.count ?? 0
-
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(plugin.wrappedValue.pluginID == nil ? Color.white.opacity(0.15) : StudioTheme.accent)
-                    .frame(width: 6, height: 6)
-                Text("\(index + 1)")
-                    .font(.system(size: 9, weight: .medium, design: .default))
-                    .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.mutedText)
-                Spacer()
-                rackInsertIconButton(systemName: "chevron.up", help: "Move insert up") {
-                    viewModel.movePluginInsert(trackID: trackID, pluginID: pluginID, direction: -1)
-                    selectedRackTrackID = trackID
-                    selectedRackPluginID = pluginID
-                }
-                .disabled(viewModel.isRunning || index == 0)
-                rackInsertIconButton(systemName: "chevron.down", help: "Move insert down") {
-                    viewModel.movePluginInsert(trackID: trackID, pluginID: pluginID, direction: 1)
-                    selectedRackTrackID = trackID
-                    selectedRackPluginID = pluginID
-                }
-                .disabled(viewModel.isRunning || index >= insertCount - 1)
-                if plugin.wrappedValue.pluginID != nil {
-                    rackInsertIconButton(systemName: "arrow.up.right.square", help: "Open plugin editor") {
-                        viewModel.openPluginEditor(for: trackID, pluginID: plugin.wrappedValue.id)
-                    }
-                    .disabled(!viewModel.canOpenPluginEditor(for: plugin.wrappedValue))
-                }
-                rackInsertIconButton(systemName: "trash", help: "Remove insert") {
-                    viewModel.removePluginInsert(trackID: trackID, pluginID: pluginID)
-                    selectedRackTrackID = trackID
-                    let remainingPlugins = viewModel.tracks.first(where: { $0.id == trackID })?.plugins ?? []
-                    if remainingPlugins.isEmpty {
-                        selectedRackPluginID = nil
-                    } else {
-                        selectedRackPluginID = remainingPlugins[min(index, remainingPlugins.count - 1)].id
-                    }
-                }
-                .disabled(viewModel.isRunning)
-            }
-
-            pluginSelectionButton(
-                title: pluginSelectionTitle(for: plugin.wrappedValue.pluginID, emptyTitle: "Empty")
-            ) {
-                openPluginSelection(
-                    trackID: trackID,
-                    insertID: plugin.wrappedValue.id,
-                    insertTitle: "Insert \(index + 1)",
-                    emptyTitle: "Empty"
-                )
-            }
-            .disabled(viewModel.isRunning)
-        }
-        .padding(6)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(isSelected ? Color.white.opacity(0.06) : Color.white.opacity(0.025))
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .stroke(isSelected ? StudioTheme.accent.opacity(0.40) : Color.white.opacity(0.05), lineWidth: 1)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .contentShape(Rectangle())
         .onTapGesture {
-            selectedRackTrackID = trackID
-            selectedRackPluginID = plugin.wrappedValue.id
+            selectTrack(value)
+        }
+        .contextMenu {
+            trackActionsMenu(value)
         }
     }
 
-    private func rackInsertIconButton(
-        systemName: String,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 10, weight: .medium))
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
+    private func selectTrack(_ value: MultiTrackTrackConfiguration) {
+        selectedRackTrackID = value.id
+        if selectedPlugin(for: value) == nil {
+            selectedRackPluginID = value.plugins.first?.id
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(StudioTheme.mutedText)
-        .help(help)
     }
 
     private func rackStripHeader(
         _ track: Binding<MultiTrackTrackConfiguration>,
-        value: MultiTrackTrackConfiguration,
-        isSelectedTrack: Bool
+        value: MultiTrackTrackConfiguration
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 2) {
             TextField("Track name", text: track.name)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12, weight: .semibold, design: .default))
-                .foregroundStyle(StudioTheme.strongText)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(value.isEnabled ? StudioTheme.strongText : StudioTheme.mutedText)
                 .disabled(viewModel.isRunning)
 
-            rackLayoutControl(track, value: value)
-            rackInputControl(track)
-            rackOutputControl(track)
-            rackModeControl(track)
+            Button {
+                track.wrappedValue.isEnabled.toggle()
+            } label: {
+                Image(systemName: "power")
+            }
+            .buttonStyle(StudioIconButtonStyle(size: 22, tint: StudioTheme.mutedText, isActive: value.isEnabled))
+            .help(value.isEnabled ? "Disable Track" : "Enable Track")
+            .disabled(viewModel.isRunning)
+
+            Menu {
+                trackActionsMenu(value)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(StudioTheme.secondaryText)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Track Actions")
         }
     }
+
+    @ViewBuilder
+    private func trackActionsMenu(_ value: MultiTrackTrackConfiguration) -> some View {
+        Button {
+            viewModel.copyTrackProcessing(from: value.id)
+        } label: {
+            Label("Copy Effects", systemImage: "doc.on.doc")
+        }
+        Button {
+            viewModel.pasteTrackProcessing(to: value.id)
+            if selectedRackTrackID == value.id {
+                selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.first?.id
+            }
+        } label: {
+            Label("Paste Effects", systemImage: "doc.on.clipboard")
+        }
+        .disabled(!viewModel.canPasteTrackProcessing(to: value.id))
+
+        Divider()
+
+        Button {
+            saveChainPreset(for: value.id)
+        } label: {
+            Label("Save Chain Preset…", systemImage: "square.and.arrow.down")
+        }
+        Button {
+            loadChainPreset(for: value.id) {
+                if selectedRackTrackID == value.id {
+                    selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.first?.id
+                }
+            }
+        } label: {
+            Label("Load Chain Preset…", systemImage: "folder")
+        }
+        .disabled(viewModel.isRunning)
+
+        Divider()
+
+        Button {
+            saveParameterPreset(for: value.id)
+        } label: {
+            Label("Save Parameter Preset…", systemImage: "slider.horizontal.3")
+        }
+        .disabled(!value.hasPlugins)
+        Button {
+            loadParameterPreset(for: value.id) {
+                if selectedRackTrackID == value.id {
+                    selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.first?.id
+                }
+            }
+        } label: {
+            Label("Load Parameter Preset…", systemImage: "slider.horizontal.below.square.and.square.filled")
+        }
+        .disabled(!value.hasPlugins)
+
+        Divider()
+
+        Button(role: .destructive) {
+            viewModel.removeTrack(id: value.id)
+            syncRackSelection()
+        } label: {
+            Label("Remove Track", systemImage: "trash")
+        }
+        .disabled(viewModel.isRunning)
+    }
+
+    // MARK: Routing rows
 
     private func rackLayoutControl(
         _ track: Binding<MultiTrackTrackConfiguration>,
         value: MultiTrackTrackConfiguration
     ) -> some View {
-        rackControlRow(title: "Layout") {
-            Picker("Layout", selection: track.layout) {
-                ForEach(TrackChannelLayout.allCases) { layout in
-                    Text(layout.title).tag(layout)
-                }
+        Picker("Layout", selection: track.layout) {
+            ForEach(TrackChannelLayout.allCases) { layout in
+                Text(layout.title).tag(layout)
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .disabled(viewModel.isRunning)
-            .onChange(of: track.wrappedValue.layout) { _, _ in
-                viewModel.sanitizeTrack(id: value.id)
-            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .disabled(viewModel.isRunning)
+        .padding(.bottom, 4)
+        .onChange(of: track.wrappedValue.layout) { _, _ in
+            viewModel.sanitizeTrack(id: value.id)
         }
     }
 
@@ -511,15 +437,13 @@ struct RackTabView: View {
         let value = track.wrappedValue
         let channels = viewModel.availableInputStartChannels(for: value)
         let isInvalid = !viewModel.inputRoutingIsValid(for: value)
-        return rackControlRow(title: "Input", isInvalid: isInvalid) {
-            Picker("Input", selection: track.inputStartChannel) {
-                ForEach(channels, id: \.self) { channel in
-                    Text(channelLabel(startChannel: channel, layout: value.layout)).tag(channel)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .tint(isInvalid ? StudioTheme.warning : StudioTheme.strongText)
+        return rackRoutingRow(label: "In", isInvalid: isInvalid, invalidHelp: "Input channels unavailable on this interface") {
+            StudioInlinePicker(
+                options: channels,
+                selection: track.inputStartChannel,
+                title: { channelLabel(startChannel: $0, layout: value.layout) },
+                tint: isInvalid ? StudioTheme.warning : StudioTheme.strongText
+            )
             .disabled(viewModel.isRunning || channels.isEmpty)
         }
     }
@@ -528,34 +452,42 @@ struct RackTabView: View {
         let value = track.wrappedValue
         let channels = viewModel.availableOutputStartChannels(for: value)
         let isInvalid = !viewModel.outputRoutingIsValid(for: value)
-        return rackControlRow(title: "Output", isInvalid: isInvalid) {
-            Picker("Output", selection: track.outputStartChannel) {
-                ForEach(channels, id: \.self) { channel in
-                    Text(channelLabel(startChannel: channel, layout: value.layout)).tag(channel)
-                }
+        let invalidHelp = value.isOutputAssigned
+            ? "Output overlaps another track or is unavailable"
+            : "No free output channels. Free one on another track, then pick it here."
+        // 0 stands for "no output" in the menu only; picking a channel assigns it.
+        let selection = Binding<Int>(
+            get: { track.wrappedValue.isOutputAssigned ? track.wrappedValue.outputStartChannel : 0 },
+            set: { newValue in
+                guard newValue >= 1 else { return }
+                track.wrappedValue.outputStartChannel = newValue
+                track.wrappedValue.isOutputAssigned = true
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .tint(isInvalid ? StudioTheme.warning : StudioTheme.strongText)
+        )
+        return rackRoutingRow(label: "Out", isInvalid: isInvalid, invalidHelp: invalidHelp) {
+            StudioInlinePicker(
+                options: value.isOutputAssigned ? channels : [0] + channels,
+                selection: selection,
+                title: { $0 == 0 ? "—" : channelLabel(startChannel: $0, layout: value.layout) },
+                tint: isInvalid ? StudioTheme.warning : StudioTheme.strongText
+            )
             .disabled(viewModel.isRunning || channels.isEmpty)
         }
     }
 
     private func rackModeControl(_ track: Binding<MultiTrackTrackConfiguration>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            rackControlRow(title: "Mode") {
-                Picker("Mode", selection: track.latencyClass) {
-                    ForEach(TrackLatencyClass.allCases) { latencyClass in
-                        Text(latencyClass.title).tag(latencyClass)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
+        rackRoutingRow(label: "Mode") {
+            VStack(alignment: .trailing, spacing: 0) {
+                StudioInlinePicker(
+                    options: TrackLatencyClass.allCases,
+                    selection: track.latencyClass,
+                    title: { $0.title }
+                )
                 .disabled(viewModel.isRunning)
             }
-
+        } trailing: {
             Text(viewModel.latencyReadout(for: track.wrappedValue))
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(StudioTheme.mutedText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -565,161 +497,130 @@ struct RackTabView: View {
     private func channelLabel(startChannel: Int, layout: TrackChannelLayout) -> String {
         switch layout {
         case .mono:
-            return "Ch \(startChannel)"
+            return "\(startChannel)"
         case .stereo:
             let secondChannel = startChannel < Int.max ? startChannel + 1 : startChannel
-            return "\(startChannel)/\(secondChannel)"
+            return "\(startChannel)–\(secondChannel)"
         }
     }
 
-    private func rackStripFooter(
+    private func rackRoutingRow<Content: View, Trailing: View>(
+        label: String,
+        isInvalid: Bool = false,
+        invalidHelp: String = "",
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(isInvalid ? StudioTheme.warning : StudioTheme.mutedText)
+                    .frame(width: 34, alignment: .leading)
+                content()
+                Spacer(minLength: 0)
+                if isInvalid {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(StudioTheme.warning)
+                        .help(invalidHelp)
+                }
+            }
+            .frame(height: 22)
+            HStack {
+                Spacer().frame(width: 40)
+                trailing()
+            }
+        }
+    }
+
+    // MARK: Inserts
+
+    private func rackInsertSection(
         _ track: Binding<MultiTrackTrackConfiguration>,
         value: MultiTrackTrackConfiguration
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle("Enabled", isOn: track.isEnabled)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(viewModel.isRunning)
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
-                rackFooterButton("Copy FX", icon: "doc.on.doc") {
-                    viewModel.copyTrackProcessing(from: value.id)
-                }
-                rackFooterButton("Paste FX", icon: "clipboard") {
-                    viewModel.pasteTrackProcessing(to: value.id)
-                    if selectedRackTrackID == value.id {
-                        selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.first?.id
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(track.plugins.enumerated()), id: \.element.id) { index, plugin in
+                RackInsertRow(
+                    index: index,
+                    title: pluginSelectionTitle(for: plugin.wrappedValue.pluginID, emptyTitle: "Empty"),
+                    isLoaded: plugin.wrappedValue.pluginID != nil,
+                    isSelected: selectedRackTrackID == value.id && selectedRackPluginID == plugin.wrappedValue.id,
+                    isLocked: viewModel.isRunning,
+                    canMoveUp: index > 0,
+                    canMoveDown: index < value.plugins.count - 1,
+                    canOpenEditor: viewModel.canOpenPluginEditor(for: plugin.wrappedValue),
+                    onSelect: {
+                        selectedRackTrackID = value.id
+                        selectedRackPluginID = plugin.wrappedValue.id
+                    },
+                    onChoose: {
+                        selectedRackTrackID = value.id
+                        selectedRackPluginID = plugin.wrappedValue.id
+                        openPluginSelection(
+                            trackID: value.id,
+                            insertID: plugin.wrappedValue.id,
+                            insertTitle: "Insert \(index + 1)",
+                            emptyTitle: "None"
+                        )
+                    },
+                    onMove: { direction in
+                        let pluginID = plugin.wrappedValue.id
+                        viewModel.movePluginInsert(trackID: value.id, pluginID: pluginID, direction: direction)
+                        selectedRackTrackID = value.id
+                        selectedRackPluginID = pluginID
+                    },
+                    onOpenEditor: {
+                        viewModel.openPluginEditor(for: value.id, pluginID: plugin.wrappedValue.id)
+                    },
+                    onRemove: {
+                        removeInsert(trackID: value.id, pluginID: plugin.wrappedValue.id, index: index)
                     }
-                }
-                .disabled(!viewModel.canPasteTrackProcessing(to: value.id))
-
-                rackFooterButton("Save Chain", icon: "square.and.arrow.down") {
-                    saveChainPreset(for: value.id)
-                }
-                rackFooterButton("Load Chain", icon: "square.and.arrow.up") {
-                    loadChainPreset(for: value.id) {
-                        if selectedRackTrackID == value.id {
-                            selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.first?.id
-                        }
-                    }
-                }
-                .disabled(viewModel.isRunning)
-
-                rackFooterButton("Save Params", icon: "slider.horizontal.3") {
-                    saveParameterPreset(for: value.id)
-                }
-                .disabled(!value.hasPlugins)
-
-                rackFooterButton("Load Params", icon: "square.and.arrow.up.on.square") {
-                    loadParameterPreset(for: value.id) {
-                        if selectedRackTrackID == value.id {
-                            selectedRackPluginID = viewModel.tracks.first(where: { $0.id == value.id })?.plugins.first?.id
-                        }
-                    }
-                }
-                .disabled(!value.hasPlugins)
+                )
             }
 
             Button {
-                viewModel.removeTrack(id: value.id)
-                syncRackSelection()
+                addInsert(to: value.id)
             } label: {
-                Text("Remove")
-                    .font(.system(size: 10, weight: .medium, design: .default))
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 14)
+                    Text("Insert")
+                        .font(.system(size: 11))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(StudioTheme.mutedText)
+                .padding(.horizontal, 6)
+                .frame(height: 24)
             }
-            .buttonStyle(StudioDestructiveButtonStyle())
+            .buttonStyle(StudioRowButtonStyle())
             .disabled(viewModel.isRunning)
+            .help("Add Insert")
         }
     }
 
-    private func rackFooterButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 9, weight: .medium, design: .default))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
-                .padding(.horizontal, 4)
-        }
-        .buttonStyle(StudioSecondaryButtonStyle())
+    private func addInsert(to trackID: UUID) {
+        viewModel.addPluginInsert(to: trackID)
+        selectedRackTrackID = trackID
+        selectedRackPluginID = viewModel.tracks.first(where: { $0.id == trackID })?.plugins.last?.id
     }
 
-    private func rackControlRow<Content: View>(
-        title: String,
-        isInvalid: Bool = false,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        HStack(alignment: .center, spacing: 6) {
-            Text(title.uppercased())
-                .font(.system(size: 9, weight: .medium, design: .default))
-                .tracking(0.8)
-                .foregroundStyle(isInvalid ? StudioTheme.warning : StudioTheme.mutedText)
-                .frame(width: 48, alignment: .leading)
-
-            content()
-                .frame(maxWidth: .infinity, alignment: .trailing)
+    private func removeInsert(trackID: UUID, pluginID: UUID, index: Int) {
+        viewModel.removePluginInsert(trackID: trackID, pluginID: pluginID)
+        selectedRackTrackID = trackID
+        let remainingPlugins = viewModel.tracks.first(where: { $0.id == trackID })?.plugins ?? []
+        if remainingPlugins.isEmpty {
+            selectedRackPluginID = nil
+        } else {
+            selectedRackPluginID = remainingPlugins[min(index, remainingPlugins.count - 1)].id
         }
-        .padding(.vertical, isInvalid ? 2 : 0)
-        .padding(.horizontal, isInvalid ? 4 : 0)
-        .background {
-            if isInvalid {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(StudioTheme.warning.opacity(0.10))
-            }
-        }
-        .overlay {
-            if isInvalid {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .stroke(StudioTheme.warning.opacity(0.55), lineWidth: 1)
-            }
-        }
-    }
-
-    private var addMonoTrackButton: some View {
-        Button("+ Mono") {
-            viewModel.addMonoTrack()
-            syncRackSelection()
-        }
-        .buttonStyle(StudioSecondaryButtonStyle())
-        .disabled(viewModel.isRunning)
-    }
-
-    private var addStereoTrackButton: some View {
-        Button("+ Stereo") {
-            viewModel.addStereoTrack()
-            syncRackSelection()
-        }
-        .buttonStyle(StudioPrimaryButtonStyle())
-        .disabled(viewModel.isRunning)
     }
 
     private var selectedTuneSongSummary: String? {
         guard let selectedIndex = viewModel.selectedTuneSongIndex else { return nil }
         return "\(selectedIndex + 1) / \(viewModel.tuneSongs.count) · \(viewModel.selectedTuneSongKeyTitle)"
-    }
-
-    private var canConfirmAddTuneSong: Bool {
-        !draftTuneSongTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func presentAddTuneSongSheet() {
-        draftTuneSongTitle = ""
-        draftTuneSongKey = TuneKeySelection()
-        showsAddTuneSongSheet = true
-    }
-
-    private func dismissAddTuneSongSheet() {
-        showsAddTuneSongSheet = false
-    }
-
-    private func confirmAddTuneSong() {
-        guard canConfirmAddTuneSong else { return }
-        viewModel.addTuneSong(
-            title: draftTuneSongTitle,
-            key: draftTuneSongKey
-        )
-        dismissAddTuneSongSheet()
     }
 
 }
@@ -930,37 +831,123 @@ private extension RackTabView {
 
         return plugin.name
     }
+}
 
-    private func pluginSelectionButton(
-        title: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
+private struct RackInsertRow: View {
+    let index: Int
+    let title: String
+    let isLoaded: Bool
+    let isSelected: Bool
+    let isLocked: Bool
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let canOpenEditor: Bool
+    let onSelect: () -> Void
+    let onChoose: () -> Void
+    let onMove: (Int) -> Void
+    let onOpenEditor: () -> Void
+    let onRemove: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("\(index + 1)")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.mutedText)
+                .frame(width: 14)
+
+            Button(action: onChoose) {
                 Text(title)
+                    .font(.system(size: 12, weight: isLoaded ? .medium : .regular))
+                    .foregroundStyle(isLoaded ? StudioTheme.strongText : StudioTheme.mutedText)
+                    .italic(!isLoaded)
                     .lineLimit(1)
                     .truncationMode(.tail)
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(StudioTheme.mutedText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .font(.system(size: 10, weight: .medium, design: .default))
-            .foregroundStyle(StudioTheme.strongText)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.white.opacity(0.04))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .stroke(Color.white.opacity(0.06), lineWidth: 1)
-            )
+            .buttonStyle(.plain)
+            .disabled(isLocked)
+            .help(isLoaded ? "Replace Plugin" : "Choose Plugin")
+
+            if isHovering {
+                HStack(spacing: 0) {
+                    if !isLocked {
+                        iconButton("chevron.up", help: "Move Up") { onMove(-1) }
+                            .disabled(!canMoveUp)
+                        iconButton("chevron.down", help: "Move Down") { onMove(1) }
+                            .disabled(!canMoveDown)
+                    }
+                    if isLoaded {
+                        iconButton("macwindow.on.rectangle", help: "Open Editor Window", action: onOpenEditor)
+                            .disabled(!canOpenEditor)
+                    }
+                    if !isLocked {
+                        iconButton("xmark", help: "Remove Insert", action: onRemove)
+                    }
+                }
+            } else {
+                Circle()
+                    .fill(isLoaded ? StudioTheme.accent : Color.clear)
+                    .frame(width: 5, height: 5)
+                    .padding(.trailing, 4)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.leading, 6)
+        .frame(height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
+                .fill(isSelected ? StudioTheme.accent.opacity(0.12) : (isHovering ? StudioTheme.hover : .clear))
+        )
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(isSelected ? StudioTheme.accent : .clear)
+                .frame(width: 2)
+                .padding(.vertical, 5)
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+        .onTapGesture(perform: onSelect)
+        .contextMenu {
+            Button(isLoaded ? "Replace Plugin…" : "Choose Plugin…", action: onChoose).disabled(isLocked)
+            if isLoaded {
+                Button("Open Editor Window", action: onOpenEditor).disabled(!canOpenEditor)
+            }
+            Divider()
+            Button("Move Up") { onMove(-1) }.disabled(isLocked || !canMoveUp)
+            Button("Move Down") { onMove(1) }.disabled(isLocked || !canMoveDown)
+            Divider()
+            Button("Remove Insert", role: .destructive, action: onRemove).disabled(isLocked)
+        }
+    }
+
+    private func iconButton(_ systemName: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 9, weight: .semibold))
+        }
+        .buttonStyle(StudioIconButtonStyle(size: 20, tint: StudioTheme.mutedText))
+        .help(help)
+    }
+}
+
+private struct AddTrackColumnButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        AddTrackColumnBody(configuration: configuration)
+    }
+}
+
+private struct AddTrackColumnBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    var body: some View {
+        configuration.label
+            .foregroundStyle(isEnabled ? (isHovering ? StudioTheme.strongText : StudioTheme.mutedText) : StudioTheme.mutedText.opacity(0.4))
+            .background(isEnabled && (isHovering || configuration.isPressed) ? StudioTheme.hover : Color.clear)
+            .contentShape(Rectangle())
+            .onHover { isHovering = $0 }
     }
 }

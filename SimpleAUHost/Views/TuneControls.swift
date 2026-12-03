@@ -5,89 +5,72 @@ struct TuneControlPane: View {
     let songSummary: String?
     let showMissingInsertHint: Bool
     let showsEditableSongRows: Bool
-    let onAddSong: () -> Void
+
+    /// Song whose key editor is expanded inline; at most one at a time.
+    @State private var editingKeySongID: UUID?
+    @FocusState private var focusedSongTitleID: UUID?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                TuneMetricCard(
-                    title: "Instances",
-                    value: "\(viewModel.configuredTuneInsertCount)",
-                    tint: viewModel.configuredTuneInsertCount > 0 ? StudioTheme.accent : StudioTheme.mutedText
-                )
-                TuneMetricCard(title: "Applied", value: viewModel.appliedTuneKeyTitle)
+        VStack(alignment: .leading, spacing: 20) {
+            header
+            keySection
+            Hairline()
+            setlistSection
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button {
+                viewModel.setTuneEnabled(!viewModel.tuneState.isEnabled)
+            } label: {
+                Image(systemName: "power")
+            }
+            .buttonStyle(StudioIconButtonStyle(tint: StudioTheme.mutedText, isActive: viewModel.tuneState.isEnabled))
+            .help(viewModel.tuneState.isEnabled ? "Turn Tune Off" : "Turn Tune On")
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Tune")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(viewModel.tuneState.isEnabled ? StudioTheme.strongText : StudioTheme.mutedText)
+                tunerCountLabel
             }
 
-            Toggle("Tune Active", isOn: Binding(
-                get: { viewModel.tuneState.isEnabled },
-                set: { viewModel.setTuneEnabled($0) }
-            ))
-            .toggleStyle(.switch)
+            Spacer(minLength: 0)
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        StudioFieldLabel("Setlist")
-                        Text(viewModel.tuneSongs.isEmpty ? "No songs" : viewModel.selectedTuneSongTitle)
-                            .font(.system(size: 13, weight: .semibold, design: .default))
-                            .foregroundStyle(StudioTheme.strongText)
-                        if let songSummary {
-                            Text(songSummary)
-                                .font(.system(size: 10, weight: .regular, design: .default))
-                                .foregroundStyle(StudioTheme.mutedText)
-                        }
-                    }
-
-                    Spacer(minLength: 0)
-
-                    HStack(spacing: 8) {
-                        Button("Key Panic") {
-                            viewModel.triggerTuneKeyPanic()
-                        }
-                        .buttonStyle(StudioDestructiveButtonStyle())
-
-                        Button {
-                            viewModel.stepTuneSong(direction: -1)
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .frame(width: 16, height: 16)
-                        }
-                        .buttonStyle(StudioSecondaryButtonStyle())
-                        .disabled(!viewModel.canSelectPreviousTuneSong)
-
-                        Button {
-                            viewModel.stepTuneSong(direction: 1)
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .frame(width: 16, height: 16)
-                        }
-                        .buttonStyle(StudioSecondaryButtonStyle())
-                        .disabled(!viewModel.canSelectNextTuneSong)
-
-                        Button("Add Song") {
-                            onAddSong()
-                        }
-                        .buttonStyle(StudioSecondaryButtonStyle())
-                    }
-                }
-
-                if viewModel.tuneSongs.isEmpty {
-                    Text("Add songs to build a setlist.")
-                        .font(.caption)
-                        .foregroundStyle(StudioTheme.mutedText)
-                } else {
-                    VStack(spacing: 8) {
-                        ForEach(Array(viewModel.tuneSongs.enumerated()), id: \.element.id) { index, song in
-                            TuneSongRow(
-                                viewModel: viewModel,
-                                song: song,
-                                index: index,
-                                isEditable: showsEditableSongRows
-                            )
-                        }
-                    }
-                }
+            Button {
+                viewModel.triggerTuneKeyPanic()
+            } label: {
+                Label("Panic", systemImage: "exclamationmark.octagon.fill")
             }
+            .buttonStyle(StudioDestructiveButtonStyle())
+            .help("Key Panic: reset all tuners to chromatic immediately")
+        }
+    }
+
+    @ViewBuilder
+    private var tunerCountLabel: some View {
+        let count = viewModel.configuredTuneInsertCount
+        if count == 0 {
+            if showMissingInsertHint {
+                Text("No tuner plugins loaded")
+                    .font(.system(size: 11))
+                    .foregroundStyle(StudioTheme.warning)
+            }
+        } else {
+            Text(count == 1 ? "1 tuner" : "\(count) tuners")
+                .font(.system(size: 11))
+                .foregroundStyle(StudioTheme.mutedText)
+        }
+    }
+
+    // MARK: Key
+
+    private var keySection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            keyReadout
 
             TuneKeyControls(
                 key: viewModel.tuneState.stagedKey,
@@ -95,114 +78,130 @@ struct TuneControlPane: View {
                 setAccidental: { viewModel.setTuneAccidental($0) },
                 setNoteLetter: { viewModel.setTuneNoteLetter($0) }
             )
+        }
+    }
 
-            if showMissingInsertHint && viewModel.configuredTuneInsertCount == 0 {
-                Text("No tuner plugins loaded")
-                    .font(.system(size: 10))
+    /// Applied key, and — when it differs — the staged key it will become.
+    private var keyReadout: some View {
+        let isPending = viewModel.canApplyStagedTuneKey
+        return HStack(alignment: .center, spacing: 12) {
+            Text(viewModel.appliedTuneKeyTitle)
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(isPending ? StudioTheme.secondaryText : StudioTheme.strongText)
+                .help("Applied key")
+
+            if isPending {
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(StudioTheme.mutedText)
+                Text(viewModel.stagedTuneKeyTitle)
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(StudioTheme.accent)
+                    .help("Staged key")
             }
 
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Staged")
-                        .font(.system(size: 9, weight: .medium, design: .default))
-                        .tracking(1.0)
+            Spacer(minLength: 0)
+
+            Button {
+                viewModel.saveStagedKeyToSelectedTuneSong()
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+            }
+            .buttonStyle(StudioIconButtonStyle())
+            .help("Store Staged Key in Selected Song")
+            .disabled(!viewModel.canSaveStagedKeyToSelectedTuneSong)
+
+            Button("Apply") {
+                viewModel.applyStagedTuneKey()
+            }
+            .buttonStyle(StudioPrimaryButtonStyle())
+            .keyboardShortcut(.return, modifiers: .command)
+            .help("Apply Staged Key (⌘↩)")
+            .disabled(!isPending)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+
+    // MARK: Setlist
+
+    private var setlistSection: some View {
+        StudioSection("Setlist") {
+            HStack(spacing: 2) {
+                if let songSummary {
+                    Text(songSummary)
+                        .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(StudioTheme.mutedText)
-                    Text(viewModel.stagedTuneKeyTitle)
-                        .font(.system(size: 13, weight: .semibold, design: .default))
-                        .foregroundStyle(StudioTheme.strongText)
+                        .lineLimit(1)
+                        .padding(.trailing, 6)
                 }
 
-                Spacer()
-
-                Button("Save Key") {
-                    viewModel.saveStagedKeyToSelectedTuneSong()
+                Button {
+                    viewModel.stepTuneSong(direction: -1)
+                } label: {
+                    Image(systemName: "chevron.left")
                 }
-                .buttonStyle(StudioSecondaryButtonStyle())
-                .disabled(!viewModel.canSaveStagedKeyToSelectedTuneSong)
+                .help("Previous Song")
+                .disabled(!viewModel.canSelectPreviousTuneSong)
 
-                Button("Apply") {
-                    viewModel.applyStagedTuneKey()
+                Button {
+                    viewModel.stepTuneSong(direction: 1)
+                } label: {
+                    Image(systemName: "chevron.right")
                 }
-                .buttonStyle(StudioPrimaryButtonStyle())
-                .disabled(!viewModel.canApplyStagedTuneKey)
+                .help("Next Song")
+                .disabled(!viewModel.canSelectNextTuneSong)
+
+                Button(action: addSong) {
+                    Image(systemName: "plus")
+                }
+                .help("Add Song with the Staged Key")
+            }
+            .buttonStyle(StudioIconButtonStyle(size: 24))
+        } content: {
+            if viewModel.tuneSongs.isEmpty {
+                Button(action: addSong) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("Add the first song")
+                            .font(.system(size: 12))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(StudioTheme.mutedText)
+                    .padding(.horizontal, 8)
+                    .frame(height: 30)
+                }
+                .buttonStyle(StudioRowButtonStyle())
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(viewModel.tuneSongs.enumerated()), id: \.element.id) { index, song in
+                        TuneSongRow(
+                            viewModel: viewModel,
+                            song: song,
+                            index: index,
+                            isEditable: showsEditableSongRows,
+                            isEditingKey: editingKeySongID == song.id,
+                            focusedTitleID: $focusedSongTitleID,
+                            onToggleKeyEditor: {
+                                editingKeySongID = editingKeySongID == song.id ? nil : song.id
+                            }
+                        )
+                    }
+                }
             }
         }
     }
-}
 
-struct TuneAddSongSheet: View {
-    @Binding var title: String
-    @Binding var key: TuneKeySelection
-    let onCancel: () -> Void
-    let onConfirm: () -> Void
-
-    private var canConfirm: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("New Song")
-                .font(.system(size: 20, weight: .black, design: .rounded))
-                .foregroundStyle(StudioTheme.strongText)
-
-            VStack(alignment: .leading, spacing: 8) {
-                StudioFieldLabel("Title")
-                TextField("Title", text: $title)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(StudioTheme.strongText)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.05))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                    )
-            }
-
-            TuneKeyControls(
-                key: key,
-                setScaleMode: { key.scaleMode = $0 },
-                setAccidental: { key.accidental = $0 },
-                setNoteLetter: {
-                    key.noteLetter = $0
-                    key.normalize()
-                }
-            )
-
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Key")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .tracking(1.6)
-                        .foregroundStyle(StudioTheme.mutedText)
-                    Text(key.title)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(StudioTheme.strongText)
-                }
-
-                Spacer()
-
-                Button("Cancel") {
-                    onCancel()
-                }
-                .buttonStyle(StudioSecondaryButtonStyle())
-
-                Button("Add") {
-                    onConfirm()
-                }
-                .buttonStyle(StudioPrimaryButtonStyle())
-                .disabled(!canConfirm)
+    private func addSong() {
+        let id = viewModel.appendTuneSong()
+        editingKeySongID = id
+        if showsEditableSongRows {
+            // Focus after the new row exists in the hierarchy.
+            DispatchQueue.main.async {
+                focusedSongTitleID = id
             }
         }
-        .padding(20)
-        .frame(width: 460)
-        .background(StudioTheme.panelFill)
     }
 }
 
@@ -211,55 +210,70 @@ struct TuneKeyControls: View {
     let setScaleMode: (TuneScaleMode) -> Void
     let setAccidental: (TuneAccidental) -> Void
     let setNoteLetter: (TuneNoteLetter) -> Void
+    /// Smaller cells for editing a song's key inside its setlist row.
+    var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 6) {
-                    StudioFieldLabel("Scale")
-                    Picker("Scale", selection: Binding(
-                        get: { key.scaleMode },
-                        set: { setScaleMode($0) }
-                    )) {
-                        ForEach(TuneScaleMode.allCases) { scaleMode in
-                            Text(scaleMode.title).tag(scaleMode)
-                        }
+                Picker("Scale", selection: Binding(
+                    get: { key.scaleMode },
+                    set: { setScaleMode($0) }
+                )) {
+                    ForEach(TuneScaleMode.allCases) { scaleMode in
+                        Text(scaleMode.title).tag(scaleMode)
                     }
-                    .pickerStyle(.segmented)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(compact ? .small : .regular)
+                .fixedSize(horizontal: compact, vertical: false)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    StudioFieldLabel("Accidental")
-                    HStack(spacing: 4) {
-                        ForEach(TuneAccidental.allCases) { accidental in
-                            let isAllowed = TuneKeySelection.supports(
-                                accidental: accidental,
-                                for: key.noteLetter
-                            )
-                            TuneChoiceButton(
-                                title: accidental.title,
-                                isSelected: key.accidental == accidental,
-                                isEnabled: isAllowed
-                            ) {
-                                setAccidental(accidental)
-                            }
+                TuneChoiceStrip {
+                    ForEach(TuneAccidental.allCases) { accidental in
+                        TuneChoiceButton(
+                            title: accidental.title,
+                            isSelected: key.accidental == accidental,
+                            isEnabled: TuneKeySelection.supports(accidental: accidental, for: key.noteLetter),
+                            compact: compact
+                        ) {
+                            setAccidental(accidental)
                         }
+                        .frame(width: compact ? 28 : 34)
                     }
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .fixedSize()
             }
 
-            HStack(spacing: 4) {
+            TuneChoiceStrip {
                 ForEach(TuneNoteLetter.allCases) { noteLetter in
                     TuneChoiceButton(
                         title: noteLetter.title,
-                        isSelected: key.noteLetter == noteLetter
+                        isSelected: key.noteLetter == noteLetter,
+                        compact: compact
                     ) {
                         setNoteLetter(noteLetter)
                     }
                 }
             }
         }
+        .opacity(key.scaleMode == .chromatic ? 0.9 : 1)
+    }
+}
+
+/// One flat track of adjoining choice cells, like a segmented control with larger targets.
+private struct TuneChoiceStrip<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: 1) {
+            content
+        }
+        .padding(1)
+        .background(
+            RoundedRectangle(cornerRadius: StudioTheme.radius + 1, style: .continuous)
+                .fill(StudioTheme.control)
+        )
     }
 }
 
@@ -268,160 +282,193 @@ struct TuneSongRow: View {
     let song: TuneSongEntry
     let index: Int
     let isEditable: Bool
+    let isEditingKey: Bool
+    var focusedTitleID: FocusState<UUID?>.Binding
+    let onToggleKeyEditor: () -> Void
+
+    @State private var isHovering = false
 
     var body: some View {
         let isSelected = viewModel.tuneState.selectedSongID == song.id
 
-        return VStack(alignment: .leading, spacing: isEditable ? 6 : 5) {
-            HStack(spacing: 6) {
-                Button {
-                    viewModel.selectTuneSong(song.id)
-                } label: {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "play.circle")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.mutedText)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                selectButton(isSelected: isSelected)
+                titleAndNotes(isSelected: isSelected)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isHovering && !isEditingKey {
+                    rowActions
                 }
-                .buttonStyle(.plain)
-
-                Text("\(index + 1)")
-                    .font(.system(size: 10, weight: .medium, design: .default))
-                    .foregroundStyle(StudioTheme.mutedText)
-                    .frame(width: 16)
-
-                if isEditable {
-                    TextField(
-                        "Song \(index + 1)",
-                        text: Binding(
-                            get: { song.title },
-                            set: { viewModel.updateTuneSongTitle(song.id, title: $0) }
-                        )
-                    )
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .medium, design: .default))
-                    .foregroundStyle(StudioTheme.strongText)
-                } else {
-                    Text(song.title)
-                        .font(.system(size: 12, weight: .medium, design: .default))
-                        .foregroundStyle(StudioTheme.strongText)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 0)
-                }
-
-                if isEditable {
-                    Button(song.key.title) {
-                        viewModel.selectTuneSong(song.id)
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 10, weight: .medium, design: .default))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(keyBackground(isSelected: isSelected))
-                    .overlay(keyOverlay(isSelected: isSelected))
-                    .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.strongText)
-                } else {
-                    Text(song.key.title)
-                        .font(.system(size: 10, weight: .medium, design: .default))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(keyBackground(isSelected: isSelected))
-                        .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.strongText)
-                }
-
-                TuneSongIconButton(systemName: "chevron.up", help: "Move song up") {
-                    viewModel.moveTuneSong(song.id, direction: -1)
-                }
-                .disabled(index == 0)
-
-                TuneSongIconButton(systemName: "chevron.down", help: "Move song down") {
-                    viewModel.moveTuneSong(song.id, direction: 1)
-                }
-                .disabled(index >= viewModel.tuneSongs.count - 1)
-
-                TuneSongIconButton(systemName: "plus.square.on.square", help: "Duplicate song") {
-                    viewModel.duplicateTuneSong(song.id)
-                }
-
-                TuneSongIconButton(systemName: "trash", help: "Remove song") {
-                    viewModel.removeTuneSong(song.id)
-                }
-                .foregroundStyle(StudioTheme.warning)
+                keyButton(isSelected: isSelected)
             }
+            .frame(minHeight: 32)
 
+            if isEditingKey {
+                keyEditor
+            }
+        }
+        .padding(.leading, 2)
+        .padding(.trailing, 8)
+        .padding(.vertical, 4)
+        .background(isSelected ? StudioTheme.accent.opacity(0.08) : (isHovering ? StudioTheme.hover : .clear))
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(isSelected ? StudioTheme.accent : .clear)
+                .frame(width: 2)
+        }
+        .overlay(alignment: .bottom) { Hairline() }
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+        .contextMenu {
+            Button("Select") { viewModel.selectTuneSong(song.id) }
+            Button("Edit Key") { onToggleKeyEditor() }
+            Button("Duplicate") { viewModel.duplicateTuneSong(song.id) }
+            Divider()
+            Button("Move Up") { viewModel.moveTuneSong(song.id, direction: -1) }.disabled(index == 0)
+            Button("Move Down") { viewModel.moveTuneSong(song.id, direction: 1) }
+                .disabled(index >= viewModel.tuneSongs.count - 1)
+            Divider()
+            Button("Remove", role: .destructive) { viewModel.removeTuneSong(song.id) }
+        }
+    }
+
+    private func selectButton(isSelected: Bool) -> some View {
+        Button {
+            viewModel.selectTuneSong(song.id)
+        } label: {
+            ZStack {
+                if isSelected {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(StudioTheme.accent)
+                } else {
+                    Text("\(index + 1)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(StudioTheme.mutedText)
+                }
+            }
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Select Song and Apply Its Key")
+    }
+
+    @ViewBuilder
+    private func titleAndNotes(isSelected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
             if isEditable {
                 TextField(
-                    "Notes",
+                    "Song \(index + 1)",
                     text: Binding(
-                        get: { song.notes },
-                        set: { viewModel.updateTuneSongNotes(song.id, notes: $0) }
+                        get: { song.title },
+                        set: { viewModel.updateTuneSongTitle(song.id, title: $0) }
                     )
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 10, weight: .regular, design: .default))
-                .foregroundStyle(StudioTheme.mutedText)
-            } else if !song.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(song.notes)
-                    .font(.system(size: 10, weight: .regular, design: .default))
+                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(StudioTheme.strongText)
+                .focused(focusedTitleID, equals: song.id)
+
+                if isSelected || isHovering || isEditingKey || !song.notes.isEmpty {
+                    TextField(
+                        "Notes",
+                        text: Binding(
+                            get: { song.notes },
+                            set: { viewModel.updateTuneSongNotes(song.id, notes: $0) }
+                        )
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
                     .foregroundStyle(StudioTheme.mutedText)
-                    .lineLimit(2)
+                }
+            } else {
+                Text(viewModel.tuneSongDisplayTitle(for: song, index: index))
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(StudioTheme.strongText)
+                    .lineLimit(1)
+                if !song.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(song.notes)
+                        .font(.system(size: 11))
+                        .foregroundStyle(StudioTheme.mutedText)
+                        .lineLimit(2)
+                }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isSelected ? StudioTheme.accent.opacity(0.08) : Color.white.opacity(0.025))
-        )
-        .overlay {
-            if isEditable {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(isSelected ? StudioTheme.accent.opacity(0.30) : Color.white.opacity(0.05), lineWidth: 1)
+    }
+
+    private var rowActions: some View {
+        HStack(spacing: 0) {
+            TuneSongIconButton(systemName: "chevron.up", help: "Move Up") {
+                viewModel.moveTuneSong(song.id, direction: -1)
+            }
+            .disabled(index == 0)
+
+            TuneSongIconButton(systemName: "chevron.down", help: "Move Down") {
+                viewModel.moveTuneSong(song.id, direction: 1)
+            }
+            .disabled(index >= viewModel.tuneSongs.count - 1)
+
+            TuneSongIconButton(systemName: "plus.square.on.square", help: "Duplicate") {
+                viewModel.duplicateTuneSong(song.id)
+            }
+
+            TuneSongIconButton(systemName: "xmark", help: "Remove") {
+                viewModel.removeTuneSong(song.id)
             }
         }
     }
 
-    private func keyBackground(isSelected: Bool) -> some ShapeStyle {
-        isSelected ? StudioTheme.accent.opacity(0.15) : Color.white.opacity(0.04)
-    }
-
-    private func keyOverlay(isSelected: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .stroke(isSelected ? StudioTheme.accent.opacity(0.50) : Color.white.opacity(0.06), lineWidth: 1)
-    }
-}
-
-struct TuneMetricCard: View {
-    let title: String
-    let value: String
-    let tint: Color
-
-    init(title: String, value: String, tint: Color = StudioTheme.strongText) {
-        self.title = title
-        self.value = value
-        self.tint = tint
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title.uppercased())
-                .font(.system(size: 9, weight: .medium, design: .default))
-                .tracking(0.8)
-                .foregroundStyle(StudioTheme.mutedText)
-            Text(value)
-                .font(.system(size: 12, weight: .medium, design: .default))
-                .foregroundStyle(tint)
-                .lineLimit(1)
+    /// The key with a chevron hinting it opens an inline editor (down = closed, up = open).
+    private func keyButton(isSelected: Bool) -> some View {
+        Button(action: onToggleKeyEditor) {
+            HStack(spacing: 4) {
+                Text(song.key.title)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                // Always visible so the key reads as editable; brighter on hover and while open.
+                Image(systemName: isEditingKey ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .opacity(isHovering || isEditingKey ? 1 : 0.45)
+            }
+            .foregroundStyle(isSelected || isEditingKey ? StudioTheme.accent : StudioTheme.secondaryText)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 84, minHeight: 22, alignment: .trailing)
+            .background(
+                RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
+                    .fill(isEditingKey ? StudioTheme.accent.opacity(0.14) : (isHovering ? StudioTheme.control : .clear))
+            )
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.white.opacity(0.03))
+        .buttonStyle(.plain)
+        .help(isEditingKey ? "Close Key Editor" : "Edit Key")
+    }
+
+    private var keyEditor: some View {
+        TuneKeyControls(
+            key: song.key,
+            setScaleMode: { scaleMode in
+                var key = song.key
+                key.scaleMode = scaleMode
+                viewModel.updateTuneSongKey(song.id, key: key)
+            },
+            setAccidental: { accidental in
+                guard TuneKeySelection.supports(accidental: accidental, for: song.key.noteLetter) else { return }
+                var key = song.key
+                key.accidental = accidental
+                viewModel.updateTuneSongKey(song.id, key: key)
+            },
+            setNoteLetter: { noteLetter in
+                var key = song.key
+                key.noteLetter = noteLetter
+                key.normalize()
+                viewModel.updateTuneSongKey(song.id, key: key)
+            },
+            compact: true
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color.white.opacity(0.05), lineWidth: 1)
-        )
+        .frame(maxWidth: 380, alignment: .leading)
+        .padding(.leading, 30)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
     }
 }
 
@@ -429,39 +476,39 @@ private struct TuneChoiceButton: View {
     let title: String
     let isSelected: Bool
     let isEnabled: Bool
+    let compact: Bool
     let action: () -> Void
 
     init(
         title: String,
         isSelected: Bool,
         isEnabled: Bool = true,
+        compact: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.isSelected = isSelected
         self.isEnabled = isEnabled
+        self.compact = compact
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium, design: .default))
+                .font(.system(size: compact ? 11 : 13, weight: isSelected ? .semibold : .regular))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
+                .frame(height: compact ? 20 : 28)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(isSelected ? StudioTheme.accent.opacity(0.18) : Color.white.opacity(0.04))
+                    RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
+                        .fill(isSelected ? StudioTheme.accent : Color.clear)
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .stroke(isSelected ? StudioTheme.accent.opacity(0.60) : Color.white.opacity(0.06), lineWidth: 1)
-                )
-                .foregroundStyle(isSelected ? StudioTheme.accent : StudioTheme.strongText)
+                .foregroundStyle(isSelected ? Color(red: 0.05, green: 0.07, blue: 0.09) : StudioTheme.strongText)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.35)
+        .opacity(isEnabled ? 1 : 0.3)
     }
 }
 
@@ -473,12 +520,9 @@ private struct TuneSongIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 10, weight: .medium))
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
+                .font(.system(size: 9, weight: .semibold))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(StudioTheme.mutedText)
+        .buttonStyle(StudioIconButtonStyle(size: 22, tint: StudioTheme.mutedText))
         .help(help)
     }
 }

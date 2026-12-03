@@ -347,6 +347,7 @@ extension MultiTrackViewModel {
                 layout: track.layout,
                 inputStartChannel: track.inputStartChannel,
                 outputStartChannel: track.outputStartChannel,
+                isOutputAssigned: track.isOutputAssigned,
                 latencyClass: track.latencyClass,
                 tuneStrength: track.tuneStrength,
                 plugins: plugins,

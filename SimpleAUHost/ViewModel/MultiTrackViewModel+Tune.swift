@@ -164,19 +164,25 @@ extension MultiTrackViewModel {
         tuneState.stagedKey.accidental = accidental
     }
 
-    func addTuneSong(title: String, key: TuneKeySelection) {
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else {
-            statusMessage = "Enter a song name."
-            return
-        }
-
-        let song = TuneSongEntry(
-            title: trimmedTitle,
-            key: key.normalized
-        )
+    /// Appends an untitled song using the staged key without selecting or applying it, so adding
+    /// to the setlist never changes live correction. Returns the new song's ID for inline editing.
+    @discardableResult
+    func appendTuneSong() -> UUID {
+        let song = TuneSongEntry(title: "", key: tuneState.stagedKey.normalized)
         tuneState.songs.append(song)
-        activateTuneSong(at: tuneState.songs.count - 1, action: "Added")
+        statusMessage = "Added \(tuneSongDisplayTitle(for: song, index: tuneState.songs.count - 1))."
+        return song.id
+    }
+
+    /// Changes a song's stored key. For the selected song the new key is staged (not applied), so the
+    /// change shows as pending until Apply.
+    func updateTuneSongKey(_ id: UUID, key: TuneKeySelection) {
+        guard let index = tuneState.songs.firstIndex(where: { $0.id == id }) else { return }
+        let normalizedKey = key.normalized
+        tuneState.songs[index].key = normalizedKey
+        if tuneState.selectedSongID == id {
+            tuneState.stagedKey = normalizedKey
+        }
     }
 
     func removeTuneSong(_ id: UUID) {

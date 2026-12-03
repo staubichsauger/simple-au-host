@@ -50,49 +50,47 @@ Keep speakers and headphones low while establishing the first route.
 2. Select the audio interface.
 3. Choose a conservative hardware buffer such as 128 or 256 frames.
 4. Open **Rack**.
-5. Keep the default track or add a mono/stereo track.
-6. Set its **Input**, **Output**, and **Mode**.
+5. Keep the default track, or add one with the **+** column to the right of the last track (⌘T).
+6. Set its **Mono / Stereo** layout, **In**, **Out**, and **Mode**.
 7. Leave the plugin chain empty for the first signal test.
-8. Enable the track.
-9. Check **Show** for routing warnings.
-10. Start the engine with **Stopped** in the top-right corner.
+8. Make sure the track's power button is lit (enabled).
+9. Check **Show** for routing warnings. In Rack, an invalid route is shown in amber with a warning icon.
+10. Start the engine with the play button in the top-right corner.
 11. Send a low test signal and confirm it reaches only the intended output.
 12. Stop the engine before changing routing or adding plugins.
 
-Stereo tracks use two consecutive channels. For example, input `3/4` consumes channels 3 and 4.
+Stereo tracks use two consecutive channels. For example, input `3–4` consumes channels 3 and 4.
 
 ## Add a plugin
 
 1. Stop the engine.
-2. In **Rack**, choose **Add Plugin** on a track.
-3. Click the new empty insert.
+2. In **Rack**, choose **+ Insert** on a track.
+3. Click the new insert's name (*Empty*).
 4. Search for and select an installed Audio Unit.
-5. Use the arrow buttons to reorder inserts if needed.
+5. Hover an insert and use its arrow buttons to reorder inserts if needed.
 6. Start the engine.
-7. Select an insert to show its live editor in the right-hand panel.
+7. Select an insert to show its live editor in the right-hand inspector.
 
-The embedded editor represents the running Audio Unit instance, so it becomes available after the engine starts. Use the pop-out button if the plugin needs more room.
+The embedded editor represents the running Audio Unit instance, so it becomes available after the engine starts. Use the separate-window button in the inspector header if the plugin needs more room.
 
 ## Save the show
 
-Choose **Save As** in Perform or Show. The default location is:
+Choose the **Save As** icon in the top bar (⇧⌘S). The default location is:
 
 ```text
 ~/Music/SAH/Sessions
 ```
 
-Show files use the `.sahsession` extension. Once a file has been saved, **Save** updates it. An asterisk after the show name means there are unsaved changes.
+Show files use the `.sahsession` extension. Once a file has been saved, **Save** (⌘S) updates it. A dot after the show name means there are unsaved changes.
 
 ## Optional: prepare live tuning
 
-Load Waves Tune Real-Time on one or more tracks. Recognized tuner tracks appear automatically in **Perform**, where you can:
+Load Waves Tune Real-Time or [Simple Live Tune](https://github.com/staubichsauger/simple-live-tune/releases) on one or more tracks. Recognized tuner tracks appear automatically in **Perform**, where you can:
 
 - enable or bypass tuning globally;
 - choose Fast, Standard, Slow, or Custom strength per track;
-- build an ordered song list;
+- build an ordered song list, adding and editing songs directly in the list;
 - apply major, minor, or chromatic keys without opening plugin editors.
-
-Simple Live Tune integration is also implemented, but that plugin is not currently released as an end-user download.
 
 ## Before the first real event
 

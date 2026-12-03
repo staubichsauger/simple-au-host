@@ -5,321 +5,337 @@ struct SetupTabView: View {
     @ObservedObject var viewModel: MultiTrackViewModel
     let chooseStartupSessionPanel: () -> Void
 
+    private var isLocked: Bool { viewModel.isBusy || viewModel.isRunning }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                sessionOverviewPanel
-                bufferingPanel
-                startupSettingsPanel
-                companionControlPanel
+            VStack(alignment: .leading, spacing: 28) {
+                audioSection
+                latencySection
+                startupSection
+                companionSection
             }
-            .padding(.bottom, 8)
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var sessionOverviewPanel: some View {
-        StudioPanel("Audio I/O") {
-            VStack(alignment: .leading, spacing: 16) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .bottom, spacing: 16) {
-                        setupDevicePicker(
-                            title: "Audio Interface",
-                            selection: $viewModel.selectedAudioDeviceID,
-                            devices: viewModel.inputDevices
-                        ) {
-                            viewModel.handleDeviceSelectionChange()
-                        }
+    // MARK: Audio
 
-                        Button("Refresh") {
-                            viewModel.load()
-                        }
-                        .buttonStyle(StudioSecondaryButtonStyle())
-                    }
-
-                    VStack(alignment: .leading, spacing: 14) {
-                        setupDevicePicker(
-                            title: "Audio Interface",
-                            selection: $viewModel.selectedAudioDeviceID,
-                            devices: viewModel.inputDevices
-                        ) {
-                            viewModel.handleDeviceSelectionChange()
-                        }
-
-                        HStack {
-                            Spacer()
-                            Button("Refresh") {
-                                viewModel.load()
+    private var audioSection: some View {
+        StudioSection("Audio") {
+            VStack(alignment: .leading, spacing: 12) {
+                StudioFormRow("Interface") {
+                    HStack(spacing: 6) {
+                        Picker("Interface", selection: $viewModel.selectedAudioDeviceID) {
+                            ForEach(viewModel.inputDevices) { device in
+                                Text(device.displayName).tag(Optional(device.id))
                             }
-                            .buttonStyle(StudioSecondaryButtonStyle())
                         }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                        .onChange(of: viewModel.selectedAudioDeviceID) { _, _ in
+                            viewModel.handleDeviceSelectionChange()
+                        }
+
+                        Button {
+                            viewModel.load()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(StudioIconButtonStyle())
+                        .help("Rescan Devices")
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 12) {
-                    StudioFieldLabel("Buffer Size")
-                    if !viewModel.availableBufferSizes.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
+                StudioFormRow("Buffer size") {
+                    HStack(spacing: 8) {
+                        if !viewModel.availableBufferSizes.isEmpty {
                             Picker("Buffer size", selection: $viewModel.selectedBufferSize) {
-                                ForEach(viewModel.availableBufferSizes, id: \.self) { size in
-                                    Text("\(size) frames").tag(size)
+                                ForEach(menuBufferSizes, id: \.self) { size in
+                                    Text("\(size)").tag(size)
                                 }
                             }
                             .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .frame(minWidth: 780)
+                            .pickerStyle(.menu)
+                            .fixedSize()
                             .onChange(of: viewModel.selectedBufferSize) { _, newValue in
                                 viewModel.customBufferSizeText = String(newValue)
                             }
                         }
+
+                        Text("or")
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.mutedText)
+
+                        FramesField(
+                            text: $viewModel.customBufferSizeText,
+                            appliedValue: viewModel.selectedBufferSize,
+                            apply: viewModel.applyCustomBufferSize
+                        )
+
+                        Text(viewModel.bufferSizeHelpText.replacingOccurrences(of: " frames", with: ""))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(StudioTheme.mutedText)
                     }
+                }
+            }
+            .disabled(isLocked)
+        }
+    }
 
-                    HStack(spacing: 10) {
-                        TextField("Frames", text: $viewModel.customBufferSizeText)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 180)
-                            .onSubmit {
-                                viewModel.applyCustomBufferSize()
-                            }
+    /// Hardware sizes plus the active custom size, so the menu always reflects the current value.
+    private var menuBufferSizes: [Int] {
+        var sizes = viewModel.availableBufferSizes
+        if !sizes.contains(viewModel.selectedBufferSize) {
+            sizes.append(viewModel.selectedBufferSize)
+            sizes.sort()
+        }
+        return sizes
+    }
 
-                        Button("Apply") {
-                            viewModel.applyCustomBufferSize()
-                        }
-                        .buttonStyle(StudioSecondaryButtonStyle())
-                        .disabled(viewModel.isBusy || viewModel.isRunning)
+    // MARK: Latency
+
+    private var latencySection: some View {
+        StudioSection("Latency Classes") {
+            VStack(alignment: .leading, spacing: 12) {
+                StudioFormRow("Realtime") {
+                    Text("\(viewModel.selectedBufferSize) frames")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(StudioTheme.secondaryText)
+                }
+
+                StudioFormRow("Buffered") {
+                    FramesField(
+                        text: $viewModel.bufferedInternalBufferText,
+                        appliedValue: viewModel.latencyBufferSettings.bufferedFrames,
+                        apply: viewModel.applyBufferedInternalBufferSize
+                    )
+                }
+
+                StudioFormRow("Broadcast/Post") {
+                    FramesField(
+                        text: $viewModel.broadcastInternalBufferText,
+                        appliedValue: viewModel.latencyBufferSettings.broadcastFrames,
+                        apply: viewModel.applyBroadcastInternalBufferSize
+                    )
+                }
+
+                StudioFormRow("Broadcast preroll") {
+                    Picker(
+                        "Broadcast preroll",
+                        selection: Binding(
+                            get: { viewModel.broadcastPrerollMultiplier },
+                            set: { viewModel.setBroadcastPrerollMultiplier($0) }
+                        )
+                    ) {
+                        Text("1×").tag(1)
+                        Text("2×").tag(2)
+                        Text("3×").tag(3)
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
 
-                    Text(viewModel.bufferSizeHelpText)
-                        .font(.caption)
+                StudioFormRow("") {
+                    Text("Internal sizes must be multiples of the hardware buffer.")
+                        .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.mutedText)
                 }
             }
-            .disabled(viewModel.isBusy || viewModel.isRunning)
+            .disabled(isLocked)
         }
     }
 
-    private var bufferingPanel: some View {
-        StudioPanel("Latency") {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    StudioFieldLabel("Realtime")
-                    Text("\(viewModel.selectedBufferSize) frames")
-                        .font(.system(.body, design: .monospaced).weight(.semibold))
-                        .foregroundStyle(StudioTheme.accent)
+    // MARK: Startup
+
+    private var startupSection: some View {
+        StudioSection("On Launch") {
+            VStack(alignment: .leading, spacing: 10) {
+                StudioFormRow("Show") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(
+                            "Open a show",
+                            isOn: Binding(
+                                get: { viewModel.loadsSavedSessionOnStartup },
+                                set: { viewModel.setLoadsSavedSessionOnStartup($0) }
+                            )
+                        )
+                        .toggleStyle(.checkbox)
+
+                        if viewModel.loadsSavedSessionOnStartup {
+                            startupShowOptions
+                                .padding(.leading, 20)
+                        }
+                    }
                 }
 
-                Text("Must be multiples of the hardware buffer.")
-                    .font(.caption)
-                    .foregroundStyle(StudioTheme.mutedText)
+                StudioFormRow("Workspace") {
+                    Toggle(
+                        "Start in Perform",
+                        isOn: Binding(
+                            get: { viewModel.launchesIntoPerformViewOnStartup },
+                            set: { viewModel.setLaunchesIntoPerformViewOnStartup($0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                }
 
-                VStack(alignment: .leading, spacing: 14) {
-                    latencyField(title: "Buffered", text: $viewModel.bufferedInternalBufferText, action: viewModel.applyBufferedInternalBufferSize)
-                    latencyField(title: "Broadcast/Post", text: $viewModel.broadcastInternalBufferText, action: viewModel.applyBroadcastInternalBufferSize)
-                    broadcastPrerollPicker
+                StudioFormRow("Engine") {
+                    Toggle(
+                        "Start automatically",
+                        isOn: Binding(
+                            get: { viewModel.startsEngineOnLaunch },
+                            set: { viewModel.setStartsEngineOnLaunch($0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
                 }
             }
+            .font(.system(size: 12))
         }
     }
 
-    private var broadcastPrerollPicker: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            StudioFieldLabel("Broadcast Preroll")
+    @ViewBuilder
+    private var startupShowOptions: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Picker(
-                "Broadcast Preroll",
+                "Startup show",
                 selection: Binding(
-                    get: { viewModel.broadcastPrerollMultiplier },
-                    set: { viewModel.setBroadcastPrerollMultiplier($0) }
+                    get: { viewModel.startupSavedSessionSelection },
+                    set: { viewModel.setStartupSavedSessionSelection($0) }
                 )
             ) {
-                Text("1x").tag(1)
-                Text("2x").tag(2)
-                Text("3x").tag(3)
+                ForEach(StartupSavedSessionSelection.allCases) { selection in
+                    Text(selection.title).tag(selection)
+                }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 220)
-            .disabled(viewModel.isBusy || viewModel.isRunning)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var startupSettingsPanel: some View {
-        StudioPanel("Startup") {
-            VStack(alignment: .leading, spacing: 14) {
-                Toggle(
-                    "Open show on launch",
-                    isOn: Binding(
-                        get: { viewModel.loadsSavedSessionOnStartup },
-                        set: { viewModel.setLoadsSavedSessionOnStartup($0) }
-                    )
-                )
-                .toggleStyle(.checkbox)
-
-                if viewModel.loadsSavedSessionOnStartup {
-                    VStack(alignment: .leading, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            StudioFieldLabel("Startup Show")
-                            Picker(
-                                "Startup Show",
-                                selection: Binding(
-                                    get: { viewModel.startupSavedSessionSelection },
-                                    set: { viewModel.setStartupSavedSessionSelection($0) }
-                                )
-                            ) {
-                                ForEach(StartupSavedSessionSelection.allCases) { selection in
-                                    Text(selection.title).tag(selection)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(maxWidth: 360)
-                        }
-
-                        switch viewModel.startupSavedSessionSelection {
-                        case .lastSaved:
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(viewModel.lastSavedSessionDisplayName)
-                                    .font(.system(size: 13, weight: .semibold, design: .default))
-                                    .foregroundStyle(StudioTheme.strongText)
-
-                                if let path = viewModel.lastSavedSessionPath {
-                                    Text(path)
-                                        .font(.caption)
-                                        .foregroundStyle(StudioTheme.mutedText)
-                                        .textSelection(.enabled)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-
-                                if viewModel.lastSavedSessionURL != nil && !viewModel.lastSavedSessionExists {
-                                    Text("File not found")
-                                        .font(.caption)
-                                        .foregroundStyle(StudioTheme.warning)
-                                }
-                            }
-
-                        case .specific:
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(spacing: 10) {
-                                    Button("Choose…") {
-                                        chooseStartupSessionPanel()
-                                    }
-                                    .buttonStyle(StudioSecondaryButtonStyle())
-
-                                    Button("Clear") {
-                                        viewModel.setStartupSpecificSessionURL(nil)
-                                    }
-                                    .buttonStyle(StudioSecondaryButtonStyle())
-                                    .disabled(viewModel.startupSpecificSessionURL == nil)
-                                }
-
-                                Toggle(
-                                    "Open as template",
-                                    isOn: Binding(
-                                        get: { viewModel.opensStartupSpecificSessionAsTemplate },
-                                        set: { viewModel.setOpensStartupSpecificSessionAsTemplate($0) }
-                                    )
-                                )
-                                .toggleStyle(.checkbox)
-
-                                Text(viewModel.startupSpecificSessionDisplayName)
-                                    .font(.system(size: 13, weight: .semibold, design: .default))
-                                    .foregroundStyle(StudioTheme.strongText)
-
-                                if let path = viewModel.startupSpecificSessionPath {
-                                    Text(path)
-                                        .font(.caption)
-                                        .foregroundStyle(StudioTheme.mutedText)
-                                        .textSelection(.enabled)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-
-                                if viewModel.startupSpecificSessionURL != nil && !viewModel.startupSpecificSessionExists {
-                                    Text("File not found")
-                                        .font(.caption)
-                                        .foregroundStyle(StudioTheme.warning)
-                                }
-
-                                if viewModel.opensStartupSpecificSessionAsTemplate {
-                                    Text("Save prompts for a new file to keep the original intact.")
-                                        .font(.caption)
-                                        .foregroundStyle(StudioTheme.mutedText)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Toggle(
-                    "Start in Perform",
-                    isOn: Binding(
-                        get: { viewModel.launchesIntoPerformViewOnStartup },
-                        set: { viewModel.setLaunchesIntoPerformViewOnStartup($0) }
-                    )
-                )
-                .toggleStyle(.checkbox)
-
-                Toggle(
-                    "Auto-start engine",
-                    isOn: Binding(
-                        get: { viewModel.startsEngineOnLaunch },
-                        set: { viewModel.setStartsEngineOnLaunch($0) }
-                    )
-                )
-                .toggleStyle(.checkbox)
-            }
-        }
-    }
-
-    private var companionControlPanel: some View {
-        StudioPanel("Companion API") {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                StudioMetricTile("Endpoint", value: viewModel.companionControlEndpointURLString, tint: StudioTheme.accent)
-                StudioMetricTile("Status", value: viewModel.companionControlStatus)
-            }
-        }
-    }
-
-    private func setupDevicePicker(
-        title: String,
-        selection: Binding<AudioDeviceID?>,
-        devices: [AudioDeviceInfo],
-        onChange: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            StudioFieldLabel(title)
-            Picker(title, selection: selection) {
-                ForEach(devices) { device in
-                    Text(device.displayName).tag(Optional(device.id))
-                }
-            }
             .labelsHidden()
-            .pickerStyle(.menu)
-            .onChange(of: selection.wrappedValue) { _, _ in
-                onChange()
+            .fixedSize()
+
+            switch viewModel.startupSavedSessionSelection {
+            case .lastSaved:
+                startupFileLine(
+                    name: viewModel.lastSavedSessionDisplayName,
+                    path: viewModel.lastSavedSessionPath,
+                    isMissing: viewModel.lastSavedSessionURL != nil && !viewModel.lastSavedSessionExists
+                )
+
+            case .specific:
+                HStack(spacing: 8) {
+                    startupFileLine(
+                        name: viewModel.startupSpecificSessionDisplayName,
+                        path: viewModel.startupSpecificSessionPath,
+                        isMissing: viewModel.startupSpecificSessionURL != nil && !viewModel.startupSpecificSessionExists
+                    )
+
+                    Button("Choose…") {
+                        chooseStartupSessionPanel()
+                    }
+                    .buttonStyle(StudioSecondaryButtonStyle())
+
+                    if viewModel.startupSpecificSessionURL != nil {
+                        Button {
+                            viewModel.setStartupSpecificSessionURL(nil)
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(StudioIconButtonStyle(size: 22))
+                        .help("Clear")
+                    }
+                }
+
+                Toggle(
+                    "Open as template",
+                    isOn: Binding(
+                        get: { viewModel.opensStartupSpecificSessionAsTemplate },
+                        set: { viewModel.setOpensStartupSpecificSessionAsTemplate($0) }
+                    )
+                )
+                .toggleStyle(.checkbox)
+                .help("Saving asks for a new file so the original stays intact")
             }
         }
     }
 
-    private func latencyField(
-        title: String,
-        text: Binding<String>,
-        action: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            StudioFieldLabel(title)
-            HStack(spacing: 10) {
-                TextField("Frames", text: text)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 180)
-                    .onSubmit {
-                        action()
-                    }
+    private func startupFileLine(name: String, path: String?, isMissing: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: isMissing ? "exclamationmark.triangle.fill" : "doc")
+                .font(.system(size: 11))
+                .foregroundStyle(isMissing ? StudioTheme.warning : StudioTheme.mutedText)
+            Text(name)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isMissing ? StudioTheme.warning : StudioTheme.strongText)
+                .lineLimit(1)
+        }
+        .help(isMissing ? "File not found: \(path ?? "")" : (path ?? ""))
+    }
 
-                Button("Apply") {
-                    action()
+    // MARK: Companion
+
+    private var companionSection: some View {
+        StudioSection("Companion") {
+            StudioFormRow("Endpoint") {
+                HStack(spacing: 8) {
+                    StatusDot(color: companionStatusColor)
+                    Text(viewModel.companionControlEndpointURLString)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(StudioTheme.strongText)
+                        .textSelection(.enabled)
+                    Text(viewModel.companionControlStatus)
+                        .font(.system(size: 11))
+                        .foregroundStyle(StudioTheme.mutedText)
+                        .lineLimit(1)
                 }
-                .buttonStyle(StudioSecondaryButtonStyle())
-                .disabled(viewModel.isBusy || viewModel.isRunning)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var companionStatusColor: Color {
+        switch viewModel.companionControlStatus {
+        case "Listening": StudioTheme.success
+        case "Starting…": StudioTheme.warning
+        case "Stopped": StudioTheme.mutedText
+        default: StudioTheme.danger
+        }
+    }
+}
+
+/// Numeric frame-count field that applies on Return. A confirm button appears only while the
+/// typed value differs from what is applied, so the field shows its own state.
+private struct FramesField: View {
+    @Binding var text: String
+    let appliedValue: Int
+    let apply: () -> Void
+
+    private var isDirty: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines) != String(appliedValue)
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField("Frames", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12, design: .monospaced))
+                .frame(width: 72)
+                .onSubmit(apply)
+
+            Text("frames")
+                .font(.system(size: 11))
+                .foregroundStyle(StudioTheme.mutedText)
+
+            if isDirty {
+                Button(action: apply) {
+                    Image(systemName: "return")
+                }
+                .buttonStyle(StudioIconButtonStyle(size: 22, isActive: true))
+                .help("Apply")
+            }
+        }
     }
 }

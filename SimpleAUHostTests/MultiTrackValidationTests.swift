@@ -162,6 +162,112 @@ final class MultiTrackValidationTests: XCTestCase {
         )
     }
 
+    func testFirstFreeOutputStartChannelSkipsChannelsUsedByOtherTracks() {
+        let tracks = [
+            MultiTrackTrackConfiguration(name: "A", layout: .mono, outputStartChannel: 1),
+            MultiTrackTrackConfiguration(name: "B", layout: .stereo, outputStartChannel: 2)
+        ]
+        let device = makeDevice(inputChannels: 0, outputChannels: 8)
+
+        let mono = MultiTrackTrackConfiguration(name: "New", layout: .mono)
+        let stereo = MultiTrackTrackConfiguration(name: "New", layout: .stereo)
+
+        XCTAssertEqual(MultiTrackValidation.firstFreeOutputStartChannel(for: mono, tracks: tracks, outputDevice: device), 4)
+        XCTAssertEqual(MultiTrackValidation.firstFreeOutputStartChannel(for: stereo, tracks: tracks, outputDevice: device), 4)
+    }
+
+    func testFirstFreeOutputStartChannelFallsBackToChannelsHeldOnlyByDisabledTracks() {
+        let tracks = [
+            MultiTrackTrackConfiguration(name: "On", layout: .mono, outputStartChannel: 1),
+            MultiTrackTrackConfiguration(name: "Off", layout: .mono, outputStartChannel: 2, isEnabled: false)
+        ]
+        let device = makeDevice(inputChannels: 0, outputChannels: 2)
+        let track = MultiTrackTrackConfiguration(name: "New", layout: .mono)
+
+        XCTAssertEqual(MultiTrackValidation.firstFreeOutputStartChannel(for: track, tracks: tracks, outputDevice: device), 2)
+    }
+
+    func testFirstFreeOutputStartChannelReturnsNilWhenEveryPlacementConflicts() {
+        let tracks = [
+            MultiTrackTrackConfiguration(name: "A", layout: .mono, outputStartChannel: 1),
+            MultiTrackTrackConfiguration(name: "B", layout: .mono, outputStartChannel: 3)
+        ]
+        let device = makeDevice(inputChannels: 0, outputChannels: 3)
+
+        XCTAssertNil(
+            MultiTrackValidation.firstFreeOutputStartChannel(
+                for: MultiTrackTrackConfiguration(name: "Stereo", layout: .stereo),
+                tracks: tracks,
+                outputDevice: device
+            )
+        )
+        XCTAssertEqual(
+            MultiTrackValidation.firstFreeOutputStartChannel(
+                for: MultiTrackTrackConfiguration(name: "Mono", layout: .mono),
+                tracks: tracks,
+                outputDevice: device
+            ),
+            2
+        )
+    }
+
+    func testFirstFreeOutputStartChannelIgnoresUnassignedTracks() {
+        let tracks = [
+            MultiTrackTrackConfiguration(name: "Empty", layout: .mono, outputStartChannel: 1, isOutputAssigned: false)
+        ]
+        let device = makeDevice(inputChannels: 0, outputChannels: 1)
+
+        XCTAssertEqual(
+            MultiTrackValidation.firstFreeOutputStartChannel(
+                for: MultiTrackTrackConfiguration(name: "New", layout: .mono),
+                tracks: tracks,
+                outputDevice: device
+            ),
+            1
+        )
+    }
+
+    func testValidateTrackRejectsEnabledTrackWithoutOutput() {
+        let device = makeDevice(inputChannels: 2, outputChannels: 2)
+        let enabled = MultiTrackTrackConfiguration(name: "Empty", layout: .mono, isOutputAssigned: false)
+        var disabled = enabled
+        disabled.isEnabled = false
+
+        XCTAssertEqual(
+            MultiTrackValidation.validateTrack(enabled, inputDevice: device, outputDevice: device, availablePluginIDs: []),
+            "Empty has no output channel."
+        )
+        XCTAssertNil(
+            MultiTrackValidation.validateTrack(disabled, inputDevice: device, outputDevice: device, availablePluginIDs: [])
+        )
+    }
+
+    func testExclusiveOutputRoutingIgnoresUnassignedTracks() {
+        let tracks = [
+            MultiTrackTrackConfiguration(name: "Lead", layout: .mono, outputStartChannel: 1),
+            MultiTrackTrackConfiguration(name: "Empty", layout: .mono, outputStartChannel: 1, isOutputAssigned: false)
+        ]
+
+        XCTAssertNil(MultiTrackValidation.validateExclusiveOutputRouting(for: tracks))
+    }
+
+    func testTrackDecodingDefaultsOutputToAssignedForLegacySessions() throws {
+        let legacyJSON = """
+        {"id":"00000000-0000-0000-0000-000000000001","name":"Old","layout":"mono",
+         "inputStartChannel":1,"outputStartChannel":2,"latencyClass":"realtime",
+         "plugins":[],"isEnabled":true}
+        """
+        let decoded = try JSONDecoder().decode(MultiTrackTrackConfiguration.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(decoded.isOutputAssigned)
+
+        let unassigned = MultiTrackTrackConfiguration(name: "Empty", layout: .mono, isOutputAssigned: false)
+        let roundTripped = try JSONDecoder().decode(
+            MultiTrackTrackConfiguration.self,
+            from: JSONEncoder().encode(unassigned)
+        )
+        XCTAssertFalse(roundTripped.isOutputAssigned)
+    }
+
     private func makeDevice(
         inputChannels: Int,
         outputChannels: Int
