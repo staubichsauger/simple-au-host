@@ -390,12 +390,15 @@ final class MultiTrackValidationTests: XCTestCase {
         )
         XCTAssertEqual(allUnmeasured, [8, 12, 4])
 
-        // Mixed measured + unmeasured -> falls back to heuristics for the entire pass
+        // Mixed measured + unmeasured -> keeps measured nanoseconds and scales
+        // unmeasured tracks onto the same nanosecond scale
+        // Measured total: 900_000 + 40_000 = 940_000 across heuristic 8 + 4 = 12
+        // -> 78_333 ns per heuristic unit -> heuristic 12 scales to 939_996 ns
         let mixed = resolveShardTrackWeights(
             measuredNanos: [900_000, nil, 40_000],
             heuristicWeights: [8, 12, 4]
         )
-        XCTAssertEqual(mixed, [8, 12, 4])
+        XCTAssertEqual(mixed, [900_000, 939_996, 40_000])
     }
 
     func testRenderTelemetryExcludesWarmupFailedRendersAndPreservesSubMicrosecondTracks() {

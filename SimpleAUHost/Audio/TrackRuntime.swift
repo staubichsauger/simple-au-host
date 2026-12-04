@@ -878,7 +878,7 @@ extension MultiTrackAudioHostController {
 }
 
 extension MultiTrackAudioHostController.TrackRuntime {
-    struct LoadSignature: Hashable {
+    struct LoadSignature: Hashable, Codable {
         let trackID: UUID
         let channelCount: Int
         let pluginIDs: [String]

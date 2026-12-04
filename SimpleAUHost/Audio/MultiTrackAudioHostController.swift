@@ -117,6 +117,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private var captureBufferList: UnsafeMutableAudioBufferListPointer?
     private var captureChannelBuffers: [UnsafeMutablePointer<Float>] = []
     private var stagedOutputGroups: [StagedOutputChannelGroup] = []
+    private var outputDeviceWorkgroup: AudioWorkgroupHandle?
     private var maxFramesPerSlice: UInt32 = 0
     private var callbackFrameCapacity: Int = 0
     private let audioDropoutCounter = AtomicCounter()
@@ -161,10 +162,38 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private var activeHardwareBufferSize: Int = 0
     private var activeSampleRate: Double = 0
     /// Cached per-plugin-chain measured steady-state average render durations
-    /// (in nanoseconds), updated on `lifecycleQueue` at stop so subsequent
-    /// starts balance heavy plugins (such as AI/ML processors) across worker
-    /// shards accurately.
-    private var measuredTrackRenderNanosBySignature: [TrackRuntime.LoadSignature: UInt64] = [:]
+    /// (in nanoseconds), persisted across launches and updated on `lifecycleQueue`
+    /// at clean shutdown so subsequent starts balance heavy plugins (such as
+    /// AI/ML processors) across worker shards accurately.
+    /// Note: this reflects host render-call wall time and does not include
+    /// out-of-band work performed on plugins' own internal helper threads.
+    private var measuredTrackRenderNanosBySignature: [TrackRuntime.LoadSignature: UInt64] =
+        MultiTrackAudioHostController.loadPersistedTrackRenderNanos()
+    private static let persistedTrackRenderNanosKey = "SimpleAUHost.measuredTrackRenderNanos.v1"
+
+    private struct PersistedTrackRenderMeasurement: Codable {
+        let signature: TrackRuntime.LoadSignature
+        let averageNanos: UInt64
+    }
+
+    private static func loadPersistedTrackRenderNanos() -> [TrackRuntime.LoadSignature: UInt64] {
+        guard let data = UserDefaults.standard.data(forKey: persistedTrackRenderNanosKey),
+              let entries = try? JSONDecoder().decode([PersistedTrackRenderMeasurement].self, from: data) else {
+            return [:]
+        }
+        return Dictionary(
+            entries.prefix(256).map { ($0.signature, $0.averageNanos) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+    }
+
+    private func persistTrackRenderNanos() {
+        let entries = measuredTrackRenderNanosBySignature.prefix(256).map {
+            PersistedTrackRenderMeasurement(signature: $0.key, averageNanos: $0.value)
+        }
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        UserDefaults.standard.set(data, forKey: Self.persistedTrackRenderNanosKey)
+    }
     /// Retains any worker shard or staged-output resources whose thread hung
     /// past the shutdown timeout so a wedged thread never accesses freed memory.
     private var detachedWedgedShards: [BufferedTrackWorkerShard] = []
@@ -332,6 +361,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                 inputChannelCount: configuration.inputDevice.inputChannelCount,
                 frameCapacity: callbackFrameCapacity
             )
+            outputDeviceWorkgroup = AudioWorkgroupHandle.forOutputDevice(configuration.outputDevice.id)
             try prepareStagedOutputBuffers(
                 outputChannelCount: configuration.outputDevice.outputChannelCount,
                 hardwareBufferSize: actualAppliedBufferSize
@@ -678,6 +708,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         // post-warmup passes) so subsequent starts weight heavy plugin chains
         // accurately across worker shards.
         if !hadWedgedWorker {
+            var didUpdateMeasurements = false
             for runtime in trackRuntimes where !runtime.isRealtime {
                 guard let measurement = runtime.capturedSteadyStateLoadMeasurement() else {
                     continue
@@ -687,6 +718,10 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                     measuredTrackRenderNanosBySignature.removeAll(keepingCapacity: true)
                 }
                 measuredTrackRenderNanosBySignature[measurement.signature] = measurement.averageNanos
+                didUpdateMeasurements = true
+            }
+            if didUpdateMeasurements {
+                persistTrackRenderNanos()
             }
         }
 
@@ -714,6 +749,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
             stagedOutputExitGroup = DispatchGroup()
         }
         stagedOutputGroups.removeAll()
+        outputDeviceWorkgroup = nil
         activeHardwareBufferSize = 0
         activeSampleRate = 0
 
@@ -1343,14 +1379,13 @@ private extension MultiTrackAudioHostController {
         let sampleRate = activeSampleRate
         let groups = stagedOutputGroups
         let wakeup = stagedOutputWakeup
+        let workgroup = outputDeviceWorkgroup
         guard frames > 0, !groups.isEmpty else { return }
         let periodSeconds = sampleRate > 0 ? Double(frames) / sampleRate : 0
         promoteCurrentThreadToRealtime(periodSeconds: periodSeconds)
-        let periodTicks = machTicks(forSeconds: periodSeconds)
-        let workInterval = AudioWorkgroupHandle.makeAudioInterval(named: "SimpleAUHost.StagedOutput")
         let requestedFrames = UInt32(frames)
 
-        let runLoop: (Bool) -> Void = { joinedInterval in
+        let runLoop = {
             while self.shouldStagedOutputWorkerContinue() && !Thread.current.isCancelled {
                 // Permanent exit: a non-zero flag means the engine was
                 // invalidated (e.g. device change) and must be restarted.
@@ -1359,7 +1394,6 @@ private extension MultiTrackAudioHostController {
                 }
 
                 var didWork = false
-                var intervalStarted = false
                 for group in groups {
                     let hasRingSpace = group.rings.allSatisfy {
                         $0.availableWrite() >= requestedFrames
@@ -1376,14 +1410,6 @@ private extension MultiTrackAudioHostController {
                         }
                     }
                     guard hasTrackOutput else { continue }
-
-                    if !intervalStarted, joinedInterval, let workInterval, periodTicks > 0 {
-                        let startMach = mach_absolute_time()
-                        intervalStarted = workInterval.startInterval(
-                            startMach: startMach,
-                            deadlineMach: startMach &+ periodTicks
-                        )
-                    }
 
                     for pointer in group.scratchBuffers {
                         clearAudioBuffer(pointer, frameCount: frames)
@@ -1418,10 +1444,6 @@ private extension MultiTrackAudioHostController {
                     didWork = true
                 }
 
-                if intervalStarted, let workInterval {
-                    workInterval.finishInterval()
-                }
-
                 if didWork {
                     self.signalBufferedWorkersWaitingForOutputSpace()
                 } else {
@@ -1430,12 +1452,12 @@ private extension MultiTrackAudioHostController {
             }
         }
 
-        if let workInterval {
-            workInterval.withJoinedThread { joined in
-                runLoop(joined)
+        if let workgroup {
+            workgroup.withJoinedThread { _ in
+                runLoop()
             }
         } else {
-            runLoop(false)
+            runLoop()
         }
     }
 

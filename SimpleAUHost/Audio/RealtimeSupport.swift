@@ -183,21 +183,31 @@ func promoteCurrentThreadToRealtime(
 /// and keep it alive through same-thread `os_workgroup_leave`.
 final class AudioWorkgroupHandle: @unchecked Sendable {
     let workgroup: os_workgroup_t
-    let isInterval: Bool
 
-    init(workgroup: os_workgroup_t, isInterval: Bool) {
+    init(workgroup: os_workgroup_t) {
         self.workgroup = workgroup
-        self.isInterval = isInterval
     }
 
-    static func makeAudioInterval(named name: String) -> AudioWorkgroupHandle? {
-        name.withCString { cName in
-            guard let raw = SAHWorkgroupCreateAudioInterval(cName) else {
-                return nil
-            }
-            let workgroup = Unmanaged<os_workgroup_t>.fromOpaque(raw).takeRetainedValue()
-            return AudioWorkgroupHandle(workgroup: workgroup, isInterval: true)
+    static func forOutputDevice(_ deviceID: AudioDeviceID) -> AudioWorkgroupHandle? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyIOThreadOSWorkgroup,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var unmanagedWorkgroup: Unmanaged<os_workgroup_t>?
+        var size = UInt32(MemoryLayout<Unmanaged<os_workgroup_t>?>.size)
+        let status = AudioObjectGetPropertyData(
+            deviceID,
+            &address,
+            0,
+            nil,
+            &size,
+            &unmanagedWorkgroup
+        )
+        guard status == noErr, let unmanagedWorkgroup else {
+            return nil
         }
+        return AudioWorkgroupHandle(workgroup: unmanagedWorkgroup.takeRetainedValue())
     }
 
     func withJoinedThread<T>(_ body: (Bool) -> T) -> T {
@@ -211,19 +221,6 @@ final class AudioWorkgroupHandle: @unchecked Sendable {
         }
         return body(joined)
     }
-
-    @discardableResult
-    func startInterval(startMach: UInt64, deadlineMach: UInt64) -> Bool {
-        guard isInterval else { return false }
-        let rawWorkgroup = Unmanaged.passUnretained(workgroup).toOpaque()
-        return SAHWorkgroupIntervalStart(rawWorkgroup, startMach, deadlineMach)
-    }
-
-    func finishInterval() {
-        guard isInterval else { return }
-        let rawWorkgroup = Unmanaged.passUnretained(workgroup).toOpaque()
-        SAHWorkgroupIntervalFinish(rawWorkgroup)
-    }
 }
 
 func resolveShardTrackWeights(
@@ -233,18 +230,32 @@ func resolveShardTrackWeights(
     guard measuredNanos.count == heuristicWeights.count else {
         return heuristicWeights.map { max(1, $0) }
     }
-    // Use a single consistent unit across the entire bin-packing pass: use
-    // measured nanoseconds only when every track in the pass has a measurement;
-    // reserve `nil` strictly for missing measurements so fast/passthrough tracks
-    // do not disable adaptive balancing for heavier tracks in the same class.
-    let allMeasured = measuredNanos.allSatisfy { $0 != nil }
-    if allMeasured {
-        return measuredNanos.map { value in
-            let nanos = value ?? 1
-            return Int(min(max(1, nanos), UInt64(Int.max / 4)))
+    let maxWeight = UInt64(Int.max / 4)
+    var totalMeasuredNanos: UInt64 = 0
+    var totalMeasuredHeuristic: UInt64 = 0
+    for (measured, heuristic) in zip(measuredNanos, heuristicWeights) {
+        if let measured {
+            let clamped = min(max(1, measured), maxWeight)
+            totalMeasuredNanos = totalMeasuredNanos.addingReportingOverflow(clamped).partialValue
+            totalMeasuredHeuristic += UInt64(max(1, heuristic))
         }
     }
-    return heuristicWeights.map { max(1, $0) }
+    guard totalMeasuredHeuristic > 0 else {
+        return heuristicWeights.map { max(1, $0) }
+    }
+
+    // Scale any unmeasured tracks onto the same nanosecond scale as the measured
+    // tracks in this pass rather than discarding all measurements when a single
+    // track is newly added or unmeasured.
+    let nanosPerHeuristicUnit = max(1, totalMeasuredNanos / totalMeasuredHeuristic)
+    return zip(measuredNanos, heuristicWeights).map { measured, heuristic in
+        if let measured {
+            return Int(min(max(1, measured), maxWeight))
+        }
+        let (scaled, overflow) = UInt64(max(1, heuristic)).multipliedReportingOverflow(by: nanosPerHeuristicUnit)
+        let clamped = overflow ? maxWeight : min(max(1, scaled), maxWeight)
+        return Int(clamped)
+    }
 }
 
 /// Computes a deterministic SHA-256 digest of a property-list value by sorting
