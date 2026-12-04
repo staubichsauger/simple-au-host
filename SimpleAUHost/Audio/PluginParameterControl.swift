@@ -25,6 +25,7 @@ extension MultiTrackAudioHostController.TrackRuntime.PluginRuntime: PluginParame
     }
 
     func setBypass(_ isBypassed: Bool, failureMessage: String) throws {
+        onLiveMutation()
         var bypassedValue: UInt32 = isBypassed ? 1 : 0
         try checkStatus(
             AudioUnitSetProperty(
@@ -44,6 +45,7 @@ extension MultiTrackAudioHostController.TrackRuntime.PluginRuntime: PluginParame
         value: AudioUnitParameterValue,
         failureMessage: String
     ) throws {
+        onLiveMutation()
         try checkStatus(
             AudioUnitSetParameter(
                 unit,

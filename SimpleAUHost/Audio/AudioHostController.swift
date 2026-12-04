@@ -509,14 +509,28 @@ final class AtomicCounter: @unchecked Sendable {
 }
 
 final class RenderTelemetry: @unchecked Sendable {
+    static let defaultWarmupPasses: UInt64 = 10
+    static let defaultMinimumSteadyStatePasses: UInt64 = 10
+
     private let peakRenderDurationNanoseconds = AtomicCounter()
     private let totalRenderDurationNanoseconds = AtomicCounter()
     private let renderPassCount = AtomicCounter()
+    private let steadyStateTotalPasses = AtomicCounter()
+    private let steadyStateRecordedPasses = AtomicCounter()
+    private let steadyStateTotalNanoseconds = AtomicCounter()
 
-    func record(durationNanoseconds: UInt64) {
+    func record(durationNanoseconds: UInt64, includeInSteadyState: Bool = true) {
         peakRenderDurationNanoseconds.storeMax(durationNanoseconds)
         totalRenderDurationNanoseconds.add(durationNanoseconds)
         renderPassCount.increment()
+
+        if includeInSteadyState {
+            steadyStateTotalPasses.increment()
+            if steadyStateTotalPasses.load() > Self.defaultWarmupPasses {
+                steadyStateTotalNanoseconds.add(durationNanoseconds)
+                steadyStateRecordedPasses.increment()
+            }
+        }
     }
 
     func peakDurationMicros() -> UInt64 {
@@ -529,10 +543,21 @@ final class RenderTelemetry: @unchecked Sendable {
         return (totalRenderDurationNanoseconds.load() / passes) / 1_000
     }
 
+    func steadyStateAverageDurationNanos(
+        minimumPasses: UInt64 = RenderTelemetry.defaultMinimumSteadyStatePasses
+    ) -> UInt64? {
+        let passes = steadyStateRecordedPasses.load()
+        guard passes > 0, passes >= minimumPasses else { return nil }
+        return max(1, steadyStateTotalNanoseconds.load() / passes)
+    }
+
     func reset() {
         peakRenderDurationNanoseconds.reset()
         totalRenderDurationNanoseconds.reset()
         renderPassCount.reset()
+        steadyStateTotalPasses.reset()
+        steadyStateRecordedPasses.reset()
+        steadyStateTotalNanoseconds.reset()
     }
 }
 

@@ -233,7 +233,7 @@ SimpleAUHost lets low-latency live tracks and heavy broadcast tracks coexist on 
 | **Buffered** | Background worker in larger blocks | Heavier inserts where a little extra latency is fine |
 | **Broadcast/Post** | Background worker in large blocks + safety preroll | Livestream, recording, or mastering chains where zero dropouts matter most |
 
-- **Realtime** always matches the hardware buffer size.
+- **Realtime** always matches the hardware buffer size. All Realtime tracks render sequentially on the single hardware output callback thread, so keep Realtime for low-latency live paths and place heavy AI/ML or CPU-intensive plugins (such as AI de-feedback or noise-reduction processors) on **Buffered** or **Broadcast/Post** tracks so separate tracks can run in parallel across worker shards (each track's own plugin chain still renders serially).
 - **Buffered** and **Broadcast/Post** internal sizes must be whole multiples of the hardware buffer (at least 1×). Type a number and press `Return` (or click the confirm button that appears when edited).
 - **Broadcast preroll** (`1×`, `2×`, or `3×` of the Broadcast block) trades extra latency for extra dropout protection.
 

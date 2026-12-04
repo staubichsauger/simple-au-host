@@ -8,6 +8,7 @@ extension MultiTrackAudioHostController {
             let insert: MultiTrackTrackConfiguration.PluginInsert
             let plugin: AudioUnitPluginInfo
             let unit: AudioUnit
+            let onLiveMutation: @Sendable () -> Void
         }
 
         let configuration: MultiTrackTrackConfiguration
@@ -39,6 +40,8 @@ extension MultiTrackAudioHostController {
         private let peakInputRingOccupancyFrames = AtomicCounter()
         private let peakOutputRingOccupancyFrames = AtomicCounter()
         private let renderTelemetry = RenderTelemetry()
+        private let liveStateMutatedFlag = AtomicCounter()
+        private var initialPluginStateDigests: [Data]?
 
         init(
             configuration: MultiTrackTrackConfiguration,
@@ -67,7 +70,14 @@ extension MultiTrackAudioHostController {
                     maximumFrames: renderFrameCapacity,
                     owner: self
                 )
-                self.plugins.append(PluginRuntime(insert: insert, plugin: plugin, unit: unit))
+                self.plugins.append(
+                    PluginRuntime(
+                        insert: insert,
+                        plugin: plugin,
+                        unit: unit,
+                        onLiveMutation: { [weak self] in self?.markLiveStateMutated() }
+                    )
+                )
             }
 
             try applySerializedPluginStates()
@@ -115,6 +125,10 @@ extension MultiTrackAudioHostController {
 
         func averageRenderDurationMicros() -> UInt64 {
             renderTelemetry.averageDurationMicros()
+        }
+
+        func markLiveStateMutated() {
+            liveStateMutatedFlag.store(1)
         }
 
         func hasBufferedOutput(frames: Int) -> Bool {
@@ -249,12 +263,15 @@ extension MultiTrackAudioHostController {
         ) {
             guard configuration.isEnabled, configuration.latencyClass != .realtime else { return }
             let renderStart = currentUptimeNanoseconds()
-            _ = render(
+            let didRenderCleanly = render(
                 frameCount: processingFrames,
                 input1: input1,
                 input2: configuration.channelCount == 2 ? input2 : nil
             )
-            recordRenderDuration(currentUptimeNanoseconds() - renderStart)
+            recordRenderDuration(
+                currentUptimeNanoseconds() - renderStart,
+                includeInSteadyState: didRenderCleanly
+            )
 
             guard let outputScratch1 else { return }
             let frames = UInt32(processingFrames)
@@ -542,8 +559,11 @@ extension MultiTrackAudioHostController {
             droppedFrameCounter.add(UInt64(frameCount))
         }
 
-        private func recordRenderDuration(_ nanoseconds: UInt64) {
-            renderTelemetry.record(durationNanoseconds: nanoseconds)
+        private func recordRenderDuration(_ nanoseconds: UInt64, includeInSteadyState: Bool = true) {
+            renderTelemetry.record(
+                durationNanoseconds: nanoseconds,
+                includeInSteadyState: includeInSteadyState
+            )
         }
 
         func serializedPluginStates() -> [UUID: Data] {
@@ -575,6 +595,7 @@ extension MultiTrackAudioHostController {
                     continue
                 }
 
+                markLiveStateMutated()
                 do {
                     try applySerializedPluginState(stateData, to: plugin.unit)
                 } catch {
@@ -585,7 +606,7 @@ extension MultiTrackAudioHostController {
             return failures
         }
 
-        private func serializedPluginState(for unit: AudioUnit) -> Data? {
+        private func livePluginClassInfo(for unit: AudioUnit) -> CFPropertyList? {
             var classInfo: Unmanaged<CFPropertyList>?
             var propertySize = UInt32(MemoryLayout<Unmanaged<CFPropertyList>?>.size)
             let status = AudioUnitGetProperty(
@@ -601,8 +622,16 @@ extension MultiTrackAudioHostController {
                 return nil
             }
 
+            return classInfo.takeRetainedValue()
+        }
+
+        private func serializedPluginState(for unit: AudioUnit) -> Data? {
+            guard let classInfo = livePluginClassInfo(for: unit) else {
+                return nil
+            }
+
             return try? PropertyListSerialization.data(
-                fromPropertyList: classInfo.takeRetainedValue(),
+                fromPropertyList: classInfo,
                 format: .binary,
                 options: 0
             )
@@ -846,4 +875,65 @@ extension MultiTrackAudioHostController {
         }
     }
 
+}
+
+extension MultiTrackAudioHostController.TrackRuntime {
+    struct LoadSignature: Hashable {
+        let trackID: UUID
+        let channelCount: Int
+        let pluginIDs: [String]
+        let pluginStateDigests: [Data]
+        let processingFrames: Int
+        let sampleRateHz: Int
+        let latencyClass: TrackLatencyClass
+    }
+
+    var loadSignature: LoadSignature? {
+        guard let initialPluginStateDigests else { return nil }
+        return makeLoadSignature(pluginStateDigests: initialPluginStateDigests)
+    }
+
+    /// Returns the track's load signature and steady-state render duration in
+    /// nanoseconds when every plugin's live state could be verified and stayed
+    /// unmutated throughout the run.
+    func capturedSteadyStateLoadMeasurement() -> (signature: LoadSignature, averageNanos: UInt64)? {
+        guard liveStateMutatedFlag.load() == 0,
+              let initialPluginStateDigests,
+              let finalDigests = currentLivePluginStateDigests(),
+              finalDigests == initialPluginStateDigests,
+              let averageNanos = renderTelemetry.steadyStateAverageDurationNanos() else {
+            return nil
+        }
+        return (makeLoadSignature(pluginStateDigests: finalDigests), averageNanos)
+    }
+
+    private func makeLoadSignature(pluginStateDigests: [Data]) -> LoadSignature {
+        LoadSignature(
+            trackID: configuration.id,
+            channelCount: configuration.channelCount,
+            pluginIDs: plugins.map(\.plugin.id),
+            pluginStateDigests: pluginStateDigests,
+            processingFrames: processingFrames,
+            sampleRateHz: Int(sampleRate.rounded()),
+            latencyClass: configuration.latencyClass
+        )
+    }
+
+    func captureInitialLoadSignatureBaseline() {
+        liveStateMutatedFlag.reset()
+        initialPluginStateDigests = currentLivePluginStateDigests()
+    }
+
+    func currentLivePluginStateDigests() -> [Data]? {
+        var digests: [Data] = []
+        digests.reserveCapacity(plugins.count)
+        for plugin in plugins {
+            guard let classInfo = livePluginClassInfo(for: plugin.unit),
+                  let digest = canonicalPropertyListDigest(for: classInfo) else {
+                return nil
+            }
+            digests.append(digest)
+        }
+        return digests
+    }
 }

@@ -59,5 +59,8 @@ typedef struct SAHWorkgroupToken {
     bool joined;
 } SAHWorkgroupToken;
 
+void *SAHWorkgroupCreateAudioInterval(const char *name);
 bool SAHWorkgroupJoin(void *workgroup, SAHWorkgroupToken *outToken);
 void SAHWorkgroupLeave(void *workgroup, SAHWorkgroupToken *token);
+bool SAHWorkgroupIntervalStart(void *workgroup, uint64_t startMach, uint64_t deadlineMach);
+void SAHWorkgroupIntervalFinish(void *workgroup);

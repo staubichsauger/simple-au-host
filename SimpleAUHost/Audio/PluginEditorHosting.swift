@@ -308,6 +308,7 @@ extension MultiTrackAudioHostController.TrackRuntime {
         } else {
             throw AudioHostError("This track does not have a plugin loaded.")
         }
+        markLiveStateMutated()
         let viewController = try await PluginEditorFactory.requestPluginEditorViewController(for: pluginRuntime.unit)
         return MultiTrackAudioHostController.HostedPluginEditorSession(viewController: viewController)
     }

@@ -638,13 +638,25 @@ final class MultiTrackViewModel: ObservableObject {
 
             do {
                 let configuration = try self.makeConfiguration()
+                let initialTuneBypassed = !self.tuneState.isEnabled
+                let initialTuneKey = self.tuneState.appliedKey.normalized
                 self.statusMessage = "Starting audio engine..."
                 let controller = self.controller
                 try await Task.detached(priority: .userInitiated) {
-                    try controller.start(configuration: configuration)
+                    try controller.start(
+                        configuration: configuration,
+                        initialTuneBypassed: initialTuneBypassed,
+                        initialTuneKey: initialTuneKey
+                    )
                 }.value
-                _ = try self.controller.setTuneBypassed(!self.tuneState.isEnabled)
-                _ = try self.controller.applyTuneKeySelection(self.tuneState.appliedKey.normalized)
+                let currentTuneBypassed = !self.tuneState.isEnabled
+                if currentTuneBypassed != initialTuneBypassed {
+                    _ = try self.controller.setTuneBypassed(currentTuneBypassed)
+                }
+                let currentTuneKey = self.tuneState.appliedKey.normalized
+                if currentTuneKey != initialTuneKey {
+                    _ = try self.controller.applyTuneKeySelection(currentTuneKey)
+                }
                 self.syncTuneStrengthSelectionsFromRunningEngine()
                 self.isRunning = true
                 // Capture baseline state for untouched inserts without marking dirty so

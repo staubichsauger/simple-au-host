@@ -1,5 +1,7 @@
 #include "FloatRingBuffer.h"
 
+#include <AudioToolbox/AudioWorkInterval.h>
+#include <os/clock.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -279,6 +281,14 @@ void SAHAtomicCounterStoreMax(SAHAtomicCounter *counter, uint64_t candidate) {
     }
 }
 
+void *SAHWorkgroupCreateAudioInterval(const char *name) {
+    if (name == NULL) {
+        return NULL;
+    }
+    os_workgroup_interval_t wg = AudioWorkIntervalCreate(name, OS_CLOCK_MACH_ABSOLUTE_TIME, NULL);
+    return (void *)wg;
+}
+
 bool SAHWorkgroupJoin(void *workgroup, SAHWorkgroupToken *outToken) {
     if (workgroup == NULL || outToken == NULL) {
         return false;
@@ -297,4 +307,18 @@ void SAHWorkgroupLeave(void *workgroup, SAHWorkgroupToken *token) {
     }
     os_workgroup_leave((os_workgroup_t)workgroup, &token->token);
     token->joined = false;
+}
+
+bool SAHWorkgroupIntervalStart(void *workgroup, uint64_t startMach, uint64_t deadlineMach) {
+    if (workgroup == NULL || deadlineMach <= startMach) {
+        return false;
+    }
+    return os_workgroup_interval_start((os_workgroup_interval_t)workgroup, startMach, deadlineMach, NULL) == 0;
+}
+
+void SAHWorkgroupIntervalFinish(void *workgroup) {
+    if (workgroup == NULL) {
+        return;
+    }
+    (void)os_workgroup_interval_finish((os_workgroup_interval_t)workgroup, NULL);
 }

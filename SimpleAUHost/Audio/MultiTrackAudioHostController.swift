@@ -117,7 +117,6 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private var captureBufferList: UnsafeMutableAudioBufferListPointer?
     private var captureChannelBuffers: [UnsafeMutablePointer<Float>] = []
     private var stagedOutputGroups: [StagedOutputChannelGroup] = []
-    private var outputDeviceWorkgroup: os_workgroup_t?
     private var maxFramesPerSlice: UInt32 = 0
     private var callbackFrameCapacity: Int = 0
     private let audioDropoutCounter = AtomicCounter()
@@ -160,6 +159,12 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     private var stagedOutputThread: Thread?
     private let shouldRunStagedOutputFlag = AtomicCounter()
     private var activeHardwareBufferSize: Int = 0
+    private var activeSampleRate: Double = 0
+    /// Cached per-plugin-chain measured steady-state average render durations
+    /// (in nanoseconds), updated on `lifecycleQueue` at stop so subsequent
+    /// starts balance heavy plugins (such as AI/ML processors) across worker
+    /// shards accurately.
+    private var measuredTrackRenderNanosBySignature: [TrackRuntime.LoadSignature: UInt64] = [:]
     /// Retains any worker shard or staged-output resources whose thread hung
     /// past the shutdown timeout so a wedged thread never accesses freed memory.
     private var detachedWedgedShards: [BufferedTrackWorkerShard] = []
@@ -174,13 +179,25 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         stop()
     }
 
-    func start(configuration: MultiTrackHostConfiguration) throws {
+    func start(
+        configuration: MultiTrackHostConfiguration,
+        initialTuneBypassed: Bool? = nil,
+        initialTuneKey: TuneKeySelection? = nil
+    ) throws {
         try lifecycleQueue.sync {
-            try startOnLifecycleQueue(configuration: configuration)
+            try startOnLifecycleQueue(
+                configuration: configuration,
+                initialTuneBypassed: initialTuneBypassed,
+                initialTuneKey: initialTuneKey
+            )
         }
     }
 
-    private func startOnLifecycleQueue(configuration: MultiTrackHostConfiguration) throws {
+    private func startOnLifecycleQueue(
+        configuration: MultiTrackHostConfiguration,
+        initialTuneBypassed: Bool?,
+        initialTuneKey: TuneKeySelection?
+    ) throws {
         stopOnLifecycleQueue()
         audioDropoutCounter.reset()
         droppedFrameCounter.reset()
@@ -246,6 +263,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
             }
 
             activeHardwareBufferSize = actualAppliedBufferSize
+            activeSampleRate = liveInputSampleRate
             runtimeStateLock.lock()
             self.configuration = configuration
             runtimeStateLock.unlock()
@@ -280,6 +298,15 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                     maximumRenderFrames: maximumRenderFrames
                 )
             }
+            if let initialTuneBypassed {
+                try applyTuneBypass(initialTuneBypassed, to: createdTrackRuntimes)
+            }
+            if let initialTuneKey {
+                try applyTuneKey(initialTuneKey, to: createdTrackRuntimes)
+            }
+            for runtime in createdTrackRuntimes {
+                runtime.captureInitialLoadSignatureBaseline()
+            }
             runtimeStateLock.lock()
             trackRuntimes = createdTrackRuntimes
             bufferedTrackRuntimes = createdTrackRuntimes.filter { $0.configuration.latencyClass == .buffered }
@@ -305,7 +332,6 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
                 inputChannelCount: configuration.inputDevice.inputChannelCount,
                 frameCapacity: callbackFrameCapacity
             )
-            outputDeviceWorkgroup = fetchAudioDeviceWorkgroup(deviceID: configuration.outputDevice.id)
             try prepareStagedOutputBuffers(
                 outputChannelCount: configuration.outputDevice.outputChannelCount,
                 hardwareBufferSize: actualAppliedBufferSize
@@ -502,10 +528,21 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         guard hasActiveConfiguration() else {
             throw AudioHostError("Start the engine before changing tune bypass.")
         }
+        return try applyTuneBypass(isBypassed, to: currentTrackRuntimes())
+    }
 
+    func applyTuneKeySelection(_ selection: TuneKeySelection) throws -> Int {
+        guard hasActiveConfiguration() else {
+            throw AudioHostError("Start the engine before applying tune settings.")
+        }
+        return try applyTuneKey(selection, to: currentTrackRuntimes())
+    }
+
+    @discardableResult
+    private func applyTuneBypass(_ isBypassed: Bool, to runtimes: [TrackRuntime]) throws -> Int {
         var totalCount = 0
         var firstError: Error?
-        for runtime in currentTrackRuntimes() {
+        for runtime in runtimes {
             do {
                 totalCount += try runtime.setWavesTuneRealtimeBypassed(isBypassed)
                 totalCount += try runtime.setSimpleLiveTuneBypassed(isBypassed)
@@ -521,15 +558,12 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         return totalCount
     }
 
-    func applyTuneKeySelection(_ selection: TuneKeySelection) throws -> Int {
-        guard hasActiveConfiguration() else {
-            throw AudioHostError("Start the engine before applying tune settings.")
-        }
-
+    @discardableResult
+    private func applyTuneKey(_ selection: TuneKeySelection, to runtimes: [TrackRuntime]) throws -> Int {
         let normalizedSelection = selection.normalized
         var totalCount = 0
         var firstError: Error?
-        for runtime in currentTrackRuntimes() {
+        for runtime in runtimes {
             do {
                 totalCount += try runtime.applyWavesTuneRealtimeKeySelection(normalizedSelection)
                 totalCount += try runtime.applySimpleLiveTuneKeySelection(normalizedSelection)
@@ -639,6 +673,23 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         let stagedExitedCleanly = joinStagedOutputWorker(deadline: stopDeadline)
         let hadWedgedWorker = !bufferedExitedCleanly || !stagedExitedCleanly
 
+        // Record measured steady-state per-track render durations (only from
+        // clean runs with unmutated, verified live plugin state and enough
+        // post-warmup passes) so subsequent starts weight heavy plugin chains
+        // accurately across worker shards.
+        if !hadWedgedWorker {
+            for runtime in trackRuntimes where !runtime.isRealtime {
+                guard let measurement = runtime.capturedSteadyStateLoadMeasurement() else {
+                    continue
+                }
+                if measuredTrackRenderNanosBySignature.count >= 256,
+                   measuredTrackRenderNanosBySignature[measurement.signature] == nil {
+                    measuredTrackRenderNanosBySignature.removeAll(keepingCapacity: true)
+                }
+                measuredTrackRenderNanosBySignature[measurement.signature] = measurement.averageNanos
+            }
+        }
+
         // Retire the runtime collections under the lock so concurrent readers
         // (e.g. the telemetry monitor task) never observe a mid-mutation array.
         // The local copies keep the runtimes alive until the end of this scope;
@@ -658,16 +709,13 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
 
         if !stagedExitedCleanly {
             detachedWedgedStagedResources.append(contentsOf: stagedOutputGroups)
-            if let workgroup = outputDeviceWorkgroup {
-                detachedWedgedStagedResources.append(workgroup)
-            }
             detachedWedgedStagedResources.append(stagedOutputWakeup)
             stagedOutputWakeup = AudioWorkerWakeup()
             stagedOutputExitGroup = DispatchGroup()
         }
         stagedOutputGroups.removeAll()
-        outputDeviceWorkgroup = nil
         activeHardwareBufferSize = 0
+        activeSampleRate = 0
 
         for pointer in captureChannelBuffers {
             pointer.deallocate()
@@ -1169,10 +1217,19 @@ private extension MultiTrackAudioHostController {
         var buckets = Array(repeating: [TrackRuntime](), count: shardCount)
         var bucketLoads = Array(repeating: 0, count: shardCount)
 
-        for runtime in tracks.sorted(by: { $0.estimatedLoadWeight() > $1.estimatedLoadWeight() }) {
+        let measuredNanos = tracks.map { runtime in
+            runtime.loadSignature.flatMap { measuredTrackRenderNanosBySignature[$0] }
+        }
+        let heuristicWeights = tracks.map { $0.estimatedLoadWeight() }
+        let resolvedWeights = resolveShardTrackWeights(
+            measuredNanos: measuredNanos,
+            heuristicWeights: heuristicWeights
+        )
+        let weightedTracks = zip(tracks, resolvedWeights).map { (runtime: $0, weight: $1) }
+        for entry in weightedTracks.sorted(by: { $0.weight > $1.weight }) {
             let lightestIndex = bucketLoads.enumerated().min(by: { $0.element < $1.element })?.offset ?? 0
-            buckets[lightestIndex].append(runtime)
-            bucketLoads[lightestIndex] += runtime.estimatedLoadWeight()
+            buckets[lightestIndex].append(entry.runtime)
+            bucketLoads[lightestIndex] += entry.weight
         }
 
         let stagedWakeup = stagedOutputWakeup
@@ -1283,22 +1340,26 @@ private extension MultiTrackAudioHostController {
 
     func stagedOutputWorkerLoop() {
         let frames = activeHardwareBufferSize > 0 ? activeHardwareBufferSize : (configuration?.bufferSize ?? 0)
+        let sampleRate = activeSampleRate
         let groups = stagedOutputGroups
         let wakeup = stagedOutputWakeup
-        let workgroup = outputDeviceWorkgroup
         guard frames > 0, !groups.isEmpty else { return }
-        promoteCurrentThreadToAudioWorkerQoS(QOS_CLASS_USER_INTERACTIVE)
+        let periodSeconds = sampleRate > 0 ? Double(frames) / sampleRate : 0
+        promoteCurrentThreadToRealtime(periodSeconds: periodSeconds)
+        let periodTicks = machTicks(forSeconds: periodSeconds)
+        let workInterval = AudioWorkgroupHandle.makeAudioInterval(named: "SimpleAUHost.StagedOutput")
         let requestedFrames = UInt32(frames)
 
-        withAudioWorkgroup(workgroup) {
-            while shouldStagedOutputWorkerContinue() && !Thread.current.isCancelled {
+        let runLoop: (Bool) -> Void = { joinedInterval in
+            while self.shouldStagedOutputWorkerContinue() && !Thread.current.isCancelled {
                 // Permanent exit: a non-zero flag means the engine was
                 // invalidated (e.g. device change) and must be restarted.
-                if runtimeInvalidatedFlag.load() != 0 {
+                if self.runtimeInvalidatedFlag.load() != 0 {
                     return
                 }
 
                 var didWork = false
+                var intervalStarted = false
                 for group in groups {
                     let hasRingSpace = group.rings.allSatisfy {
                         $0.availableWrite() >= requestedFrames
@@ -1315,6 +1376,14 @@ private extension MultiTrackAudioHostController {
                         }
                     }
                     guard hasTrackOutput else { continue }
+
+                    if !intervalStarted, joinedInterval, let workInterval, periodTicks > 0 {
+                        let startMach = mach_absolute_time()
+                        intervalStarted = workInterval.startInterval(
+                            startMach: startMach,
+                            deadlineMach: startMach &+ periodTicks
+                        )
+                    }
 
                     for pointer in group.scratchBuffers {
                         clearAudioBuffer(pointer, frameCount: frames)
@@ -1342,19 +1411,31 @@ private extension MultiTrackAudioHostController {
                         let result = ring.writeWithOccupancy(from: group.scratchBuffers[index], count: requestedFrames)
                         groupPeakOccupancy = max(groupPeakOccupancy, result.availableRead)
                         if result.written < requestedFrames {
-                            recordDroppedFrames(requestedFrames - result.written)
+                            self.recordDroppedFrames(requestedFrames - result.written)
                         }
                     }
-                    peakStagedOutputRingOccupancyFrames.storeMax(UInt64(groupPeakOccupancy))
+                    self.peakStagedOutputRingOccupancyFrames.storeMax(UInt64(groupPeakOccupancy))
                     didWork = true
                 }
 
+                if intervalStarted, let workInterval {
+                    workInterval.finishInterval()
+                }
+
                 if didWork {
-                    signalBufferedWorkersWaitingForOutputSpace()
+                    self.signalBufferedWorkersWaitingForOutputSpace()
                 } else {
                     wakeup.wait()
                 }
             }
+        }
+
+        if let workInterval {
+            workInterval.withJoinedThread { joined in
+                runLoop(joined)
+            }
+        } else {
+            runLoop(false)
         }
     }
 

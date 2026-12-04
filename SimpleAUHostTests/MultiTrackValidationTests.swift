@@ -268,6 +268,258 @@ final class MultiTrackValidationTests: XCTestCase {
         XCTAssertFalse(roundTripped.isOutputAssigned)
     }
 
+    func testPerformanceCoreCountSumsAllNonEfficiencyClusters() {
+        // M4: 4 Performance + 6 Efficiency
+        let appleM4 = [
+            PerfLevelDescriptor(name: "Performance", physicalCPU: 4, logicalCPU: 4),
+            PerfLevelDescriptor(name: "Efficiency", physicalCPU: 6, logicalCPU: 6)
+        ]
+        XCTAssertEqual(performanceCoreCount(from: appleM4, fallback: 10), 4)
+
+        // M5 Pro: 5 Super + 10 Performance (no Efficiency)
+        let appleM5Pro = [
+            PerfLevelDescriptor(name: "Super", physicalCPU: 5, logicalCPU: 5),
+            PerfLevelDescriptor(name: "Performance", physicalCPU: 10, logicalCPU: 10)
+        ]
+        XCTAssertEqual(performanceCoreCount(from: appleM5Pro, fallback: 5), 15)
+
+        // M6: 2 Super + 4 Performance + 6 Efficiency
+        let appleM6 = [
+            PerfLevelDescriptor(name: "Super", physicalCPU: 2, logicalCPU: 2),
+            PerfLevelDescriptor(name: "Performance", physicalCPU: 4, logicalCPU: 4),
+            PerfLevelDescriptor(name: "efficiency", physicalCPU: 6, logicalCPU: 6)
+        ]
+        XCTAssertEqual(performanceCoreCount(from: appleM6, fallback: 2), 6)
+
+        // Fallback when only Efficiency, nil/empty names, or empty levels are reported
+        let efficiencyOnly = [
+            PerfLevelDescriptor(name: "Efficiency", physicalCPU: 6, logicalCPU: 6)
+        ]
+        XCTAssertEqual(performanceCoreCount(from: efficiencyOnly, fallback: 6), 6)
+
+        let unnamedLevel = [
+            PerfLevelDescriptor(name: "Performance", physicalCPU: 4, logicalCPU: 4),
+            PerfLevelDescriptor(name: nil, physicalCPU: 6, logicalCPU: 6)
+        ]
+        XCTAssertEqual(performanceCoreCount(from: unnamedLevel, fallback: 4), 4)
+
+        let emptyNameLevel = [
+            PerfLevelDescriptor(name: "", physicalCPU: 4, logicalCPU: 4)
+        ]
+        XCTAssertEqual(performanceCoreCount(from: emptyNameLevel, fallback: 4), 4)
+
+        // Falls back to logicalCPU when physicalCPU is 0 or nil
+        let logicalOnly = [
+            PerfLevelDescriptor(name: "Performance", physicalCPU: 0, logicalCPU: 8),
+            PerfLevelDescriptor(name: "Efficiency", physicalCPU: 4, logicalCPU: 4)
+        ]
+        XCTAssertEqual(performanceCoreCount(from: logicalOnly, fallback: 2), 8)
+
+        let empty: [PerfLevelDescriptor] = []
+        XCTAssertEqual(performanceCoreCount(from: empty, fallback: 8), 8)
+    }
+
+    func testPromoteCurrentThreadToRealtimeSucceedsAcrossSupportedBufferSizesAndSampleRates() {
+        let bufferSizes = [64, 128, 256, 1024, 4096, 8192, 16_384]
+        let sampleRates = [44_100.0, 48_000.0, 96_000.0, 192_000.0]
+        let expectation = expectation(description: "RT thread policy promotion")
+        let resultsLock = NSLock()
+        final class ResultsBox: @unchecked Sendable {
+            var failures: [String] = []
+            var rejectedZero = false
+            var rejectedNegative = false
+            var rejectedSubQuantum = false
+        }
+        let resultsBox = ResultsBox()
+
+        let thread = Thread {
+            var localFailures: [String] = []
+            for sampleRate in sampleRates {
+                for frames in bufferSizes {
+                    let period = Double(frames) / sampleRate
+                    if !promoteCurrentThreadToRealtime(periodSeconds: period) {
+                        localFailures.append("\(frames)@\(Int(sampleRate))")
+                    }
+                }
+            }
+            let zeroRejected = !promoteCurrentThreadToRealtime(periodSeconds: 0)
+            let negativeRejected = !promoteCurrentThreadToRealtime(periodSeconds: -0.01)
+            let subQuantumRejected = !promoteCurrentThreadToRealtime(periodSeconds: 0.000_001)
+            resultsLock.lock()
+            resultsBox.failures = localFailures
+            resultsBox.rejectedZero = zeroRejected
+            resultsBox.rejectedNegative = negativeRejected
+            resultsBox.rejectedSubQuantum = subQuantumRejected
+            resultsLock.unlock()
+            expectation.fulfill()
+        }
+        thread.start()
+
+        wait(for: [expectation], timeout: 5.0)
+        resultsLock.lock()
+        let failures = resultsBox.failures
+        let rejectedZero = resultsBox.rejectedZero
+        let rejectedNegative = resultsBox.rejectedNegative
+        let rejectedSubQuantum = resultsBox.rejectedSubQuantum
+        resultsLock.unlock()
+        XCTAssertTrue(failures.isEmpty, "RT promotion failed for: \(failures)")
+        XCTAssertTrue(rejectedZero)
+        XCTAssertTrue(rejectedNegative)
+        XCTAssertTrue(rejectedSubQuantum)
+    }
+
+    func testResolveShardTrackWeightsUsesConsistentScale() {
+        // All measured -> uses measured nanoseconds
+        let allMeasured = resolveShardTrackWeights(
+            measuredNanos: [900_000, 450_000, 400],
+            heuristicWeights: [8, 8, 4]
+        )
+        XCTAssertEqual(allMeasured, [900_000, 450_000, 400])
+
+        // Fast/passthrough track measured at 0 ns still counts as measured (clamped to 1)
+        let withFastPassthrough = resolveShardTrackWeights(
+            measuredNanos: [900_000, 0, 40_000],
+            heuristicWeights: [8, 12, 4]
+        )
+        XCTAssertEqual(withFastPassthrough, [900_000, 1, 40_000])
+
+        // All unmeasured -> uses static heuristics
+        let allUnmeasured = resolveShardTrackWeights(
+            measuredNanos: [nil, nil, nil],
+            heuristicWeights: [8, 12, 4]
+        )
+        XCTAssertEqual(allUnmeasured, [8, 12, 4])
+
+        // Mixed measured + unmeasured -> falls back to heuristics for the entire pass
+        let mixed = resolveShardTrackWeights(
+            measuredNanos: [900_000, nil, 40_000],
+            heuristicWeights: [8, 12, 4]
+        )
+        XCTAssertEqual(mixed, [8, 12, 4])
+    }
+
+    func testRenderTelemetryExcludesWarmupFailedRendersAndPreservesSubMicrosecondTracks() {
+        let telemetry = RenderTelemetry()
+
+        // Zero passes never traps even if minimumPasses is 0
+        XCTAssertNil(telemetry.steadyStateAverageDurationNanos(minimumPasses: 0))
+
+        // Record 10 warm-up passes with large durations
+        for _ in 0..<RenderTelemetry.defaultWarmupPasses {
+            telemetry.record(durationNanoseconds: 5_000_000)
+        }
+        XCTAssertNil(telemetry.steadyStateAverageDurationNanos())
+
+        // Failed AU renders are excluded from steady-state averages
+        for _ in 0..<RenderTelemetry.defaultMinimumSteadyStatePasses {
+            telemetry.record(durationNanoseconds: 10, includeInSteadyState: false)
+        }
+        XCTAssertNil(telemetry.steadyStateAverageDurationNanos())
+
+        // Record 10 steady-state sub-microsecond passes (400 ns)
+        for _ in 0..<RenderTelemetry.defaultMinimumSteadyStatePasses {
+            telemetry.record(durationNanoseconds: 400)
+        }
+        XCTAssertEqual(telemetry.steadyStateAverageDurationNanos(), 400)
+        XCTAssertEqual(telemetry.peakDurationMicros(), 5_000)
+
+        // Full reset restarts warm-up; 0 ns steady-state passes return 1 ns rather than nil
+        telemetry.reset()
+        XCTAssertNil(telemetry.steadyStateAverageDurationNanos())
+        for _ in 0..<RenderTelemetry.defaultWarmupPasses {
+            telemetry.record(durationNanoseconds: 9_000_000)
+        }
+        for _ in 0..<RenderTelemetry.defaultMinimumSteadyStatePasses {
+            telemetry.record(durationNanoseconds: 0)
+        }
+        XCTAssertEqual(telemetry.steadyStateAverageDurationNanos(), 1)
+    }
+
+    func testCanonicalPropertyListDigestIsOrderIndependentAndTypeSensitive() {
+        let fixedDate = Date(timeIntervalSinceReferenceDate: 700_000_000)
+        let blob = Data([0x01, 0x02, 0xFF])
+        let baseEntries: [(String, Any)] = [
+            ("manufacturer", NSNumber(value: 1_634_758_764)),
+            ("subtype", NSNumber(value: 1_684_368_481)),
+            ("type", NSNumber(value: 1_635_083_896)),
+            ("version", NSNumber(value: 0)),
+            ("name", "Default"),
+            ("bypass", NSNumber(value: false)),
+            ("gain", NSNumber(value: -0.0)),
+            ("data", blob),
+            ("timestamp", fixedDate),
+            ("nested", ["zeta": 1, "alpha": [NSNumber(value: true), "x", NSNumber(value: 2.5)]] as [String: Any])
+        ]
+
+        var digests = Set<Data>()
+        for iteration in 0..<50 {
+            let rotated = Array(baseEntries[(iteration % baseEntries.count)...])
+                + Array(baseEntries[..<(iteration % baseEntries.count)])
+            let dict = NSMutableDictionary(capacity: rotated.count)
+            for (key, value) in rotated {
+                dict[key] = value
+            }
+            if let digest = canonicalPropertyListDigest(for: dict) {
+                digests.insert(digest)
+            } else {
+                XCTFail("Expected non-nil canonical digest")
+            }
+        }
+        XCTAssertEqual(digests.count, 1, "CFEqual dictionaries with different key orders must produce identical digests")
+
+        // +0.0 and -0.0 normalize identically
+        let positiveZero = canonicalPropertyListDigest(for: ["gain": NSNumber(value: 0.0)])
+        let negativeZero = canonicalPropertyListDigest(for: ["gain": NSNumber(value: -0.0)])
+        XCTAssertEqual(positiveZero, negativeZero)
+
+        // Boolean vs integer and float vs integer must differ
+        let boolTrue = canonicalPropertyListDigest(for: ["flag": NSNumber(value: true)])
+        let intOne = canonicalPropertyListDigest(for: ["flag": NSNumber(value: 1)])
+        let floatOne = canonicalPropertyListDigest(for: ["flag": NSNumber(value: 1.0)])
+        XCTAssertNotEqual(boolTrue, intOne)
+        XCTAssertNotEqual(intOne, floatOne)
+
+        // Signed negative -1 vs unsigned UInt64.max must differ
+        let signedMinusOne = canonicalPropertyListDigest(for: ["n": NSNumber(value: Int64(-1))])
+        let unsignedMax = canonicalPropertyListDigest(for: ["n": NSNumber(value: UInt64.max)])
+        XCTAssertNotNil(signedMinusOne)
+        XCTAssertNotNil(unsignedMax)
+        XCTAssertNotEqual(signedMinusOne, unsignedMax)
+
+        // Nested dictionary key order is also canonicalized
+        let nestedA = NSMutableDictionary()
+        nestedA["b"] = 2
+        nestedA["a"] = 1
+        let nestedB = NSMutableDictionary()
+        nestedB["a"] = 1
+        nestedB["b"] = 2
+        XCTAssertEqual(
+            canonicalPropertyListDigest(for: ["outer": nestedA]),
+            canonicalPropertyListDigest(for: ["outer": nestedB])
+        )
+
+        // Shared non-cyclic sub-container succeeds
+        let shared: NSArray = [1, 2, 3]
+        XCTAssertNotNil(canonicalPropertyListDigest(for: ["first": shared, "second": shared]))
+
+        // Cyclic containers return nil without crashing
+        let cyclicArray = NSMutableArray()
+        cyclicArray.add(cyclicArray)
+        XCTAssertNil(canonicalPropertyListDigest(for: cyclicArray))
+
+        let cyclicDict = NSMutableDictionary()
+        cyclicDict["self"] = cyclicDict
+        XCTAssertNil(canonicalPropertyListDigest(for: cyclicDict))
+
+        // Different value must differ
+        let valueA = canonicalPropertyListDigest(for: ["mode": 1])
+        let valueB = canonicalPropertyListDigest(for: ["mode": 2])
+        XCTAssertNotEqual(valueA, valueB)
+
+        // Non-plist object returns nil
+        XCTAssertNil(canonicalPropertyListDigest(for: ["bad": NSObject()]))
+    }
+
     private func makeDevice(
         inputChannels: Int,
         outputChannels: Int

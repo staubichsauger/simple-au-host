@@ -149,13 +149,16 @@ extension MultiTrackAudioHostController {
             shouldRunFlag.store(1)
             waitingForOutputSpaceFlag.reset()
             let exitGroup = self.exitGroup
+            let workgroup = AudioWorkgroupHandle.makeAudioInterval(
+                named: "SimpleAUHost.TrackShard.\(latencyClass.rawValue).\(id)"
+            )
             exitGroup.enter()
 
             let workerThread = Thread { [weak self] in
                 defer {
                     exitGroup.leave()
                 }
-                self?.workerLoop()
+                self?.workerLoop(workgroup: workgroup)
             }
             workerThread.name = "SimpleAUHost.TrackShard.\(latencyClass.rawValue).\(id)"
             workerThread.qualityOfService = .userInteractive
@@ -211,13 +214,22 @@ extension MultiTrackAudioHostController {
             shouldRunFlag.load() != 0
         }
 
-        private func workerLoop() {
+        private func workerLoop(workgroup: AudioWorkgroupHandle?) {
             guard processingFrames > 0 else { return }
-            promoteCurrentThreadToAudioWorkerQoS(QOS_CLASS_USER_INTERACTIVE)
-            runWorkerLoop()
+            let sampleRate = tracks.first?.sampleRate ?? 0
+            let periodSeconds = sampleRate > 0 ? Double(processingFrames) / sampleRate : 0
+            let periodMachTicks = machTicks(forSeconds: periodSeconds)
+            promoteCurrentThreadToRealtime(periodSeconds: periodSeconds)
+            if let workgroup {
+                workgroup.withJoinedThread { joined in
+                    runWorkerLoop(workgroup: joined ? workgroup : nil, periodMachTicks: periodMachTicks)
+                }
+            } else {
+                runWorkerLoop(workgroup: nil, periodMachTicks: periodMachTicks)
+            }
         }
 
-        private func runWorkerLoop() {
+        private func runWorkerLoop(workgroup: AudioWorkgroupHandle?, periodMachTicks: UInt64) {
             let frames = UInt32(processingFrames)
             var windowStart = currentUptimeNanoseconds()
             var windowWakeups: UInt64 = 0
@@ -264,6 +276,16 @@ extension MultiTrackAudioHostController {
                     continue
                 }
 
+                let intervalStarted: Bool
+                if let workgroup, periodMachTicks > 0 {
+                    let nowMach = mach_absolute_time()
+                    intervalStarted = workgroup.startInterval(
+                        startMach: nowMach,
+                        deadlineMach: nowMach &+ periodMachTicks
+                    )
+                } else {
+                    intervalStarted = false
+                }
                 let roundStart = currentUptimeNanoseconds()
                 stageInputRound(frameCount: frames)
                 for runtime in tracks {
@@ -272,6 +294,9 @@ extension MultiTrackAudioHostController {
                         ? inputPointer(for: runtime.inputStartChannelOffset + 1)
                         : nil
                     runtime.renderBufferedOutput(input1: input1, input2: input2)
+                }
+                if intervalStarted {
+                    workgroup?.finishInterval()
                 }
                 signalStagedOutput()
                 let roundDuration = currentUptimeNanoseconds() - roundStart
