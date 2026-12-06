@@ -454,11 +454,13 @@ struct TuneSongRow: View {
                         text: Binding(
                             get: { song.notes },
                             set: { viewModel.updateTuneSongNotes(song.id, notes: $0) }
-                        )
+                        ),
+                        axis: .vertical
                     )
                     .textFieldStyle(.plain)
                     .font(.system(size: 11))
                     .foregroundStyle(StudioTheme.mutedText)
+                    .lineLimit(1 ... 3)
                     .focused($isNotesFocused)
                 }
             } else {

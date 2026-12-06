@@ -161,6 +161,60 @@ final class ChurchToolsIntegrationTests: XCTestCase {
         XCTAssertNil(ChurchToolsKeyParser.parseNoteKeyOverride("Check the key a day before rehearsal"))
     }
 
+    func testRedundantNoteKeyMatchingBaseKeyIsNotFlaggedAsOverride() {
+        let sameKeyResolution = ChurchToolsKeyParser.resolve(
+            rawKey: "D",
+            arrangementName: "In D",
+            note: "in D\nLead Lisa"
+        )
+        XCTAssertEqual(
+            sameKeyResolution.effectiveKey,
+            TuneKeySelection(scaleMode: .major, noteLetter: .d, accidental: .natural)
+        )
+        XCTAssertEqual(sameKeyResolution.baseSource, .songKey)
+        XCTAssertNil(sameKeyResolution.noteOverrideKey)
+        XCTAssertEqual(sameKeyResolution.effectiveSource, .songKey)
+    }
+
+    func testFormatAgendaNotesStripsStandaloneKeyLinesAndFlattensMultilineNotes() {
+        XCTAssertEqual(
+            ChurchToolsKeyParser.formatAgendaNotes(
+                itemTitle: "Song",
+                songTitle: "Tochter Zion",
+                note: "in D\nLead Lisa",
+                bpm: 122
+            ),
+            "Lead Lisa · 122 BPM"
+        )
+        XCTAssertEqual(
+            ChurchToolsKeyParser.formatAgendaNotes(
+                itemTitle: "Song",
+                songTitle: "Morgenstern",
+                note: "max. 2 min\nin Bm (Hm)\nLead Lisa",
+                bpm: nil
+            ),
+            "max. 2 min · Lead Lisa"
+        )
+        XCTAssertEqual(
+            ChurchToolsKeyParser.formatAgendaNotes(
+                itemTitle: "Song",
+                songTitle: "So groß ist der Herr",
+                note: "in G#",
+                bpm: 76
+            ),
+            "76 BPM"
+        )
+        XCTAssertEqual(
+            ChurchToolsKeyParser.formatAgendaNotes(
+                itemTitle: "Intro - Medley",
+                songTitle: "Komm jetzt ist die Zeit",
+                note: "jeweils nur Ausschnitte",
+                bpm: nil
+            ),
+            "Intro - Medley · jeweils nur Ausschnitte"
+        )
+    }
+
     // MARK: - Merger
 
     func testRefreshTwoPassMatchingPreventsDuplicateSongFromStealingExistingOccurrence() {

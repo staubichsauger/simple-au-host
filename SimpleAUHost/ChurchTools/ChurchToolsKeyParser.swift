@@ -35,6 +35,10 @@ enum ChurchToolsKeyParser {
         pattern: "(?:^|[\\s(/+\\-])((?:[CcDdFfGg]is|[DdGg]es|[EeAa]s|[A-Ha-h][#b♯♭]?)(?i:\\s*-?\\s*(?:dur|moll)))\(tokenBoundaryLookahead)"
     )
 
+    private static let standaloneKeyLineRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: "^(?i:(?:(?:tonart|key)\\s*[:=]\\s*|in\\s+))?(?-i)(\(keyTokenPattern))(?:\\s*(?:\\(\\s*(\(keyTokenPattern))\\s*\\)|[/\\-–]\\s*(\(keyTokenPattern))))?\\s*[.!]?$"
+    )
+
     static func resolve(
         rawKey: String?,
         arrangementName: String?,
@@ -54,7 +58,11 @@ enum ChurchToolsKeyParser {
             baseSource = .none
         }
 
-        let noteOverride = parseNoteKeyOverride(note)
+        let parsedNoteOverride = parseNoteKeyOverride(note)
+        let isRedundantNoteKey = baseSource != .none &&
+            parsedNoteOverride?.key.normalized == baseKey.normalized
+        let noteOverride = isRedundantNoteKey ? nil : parsedNoteOverride
+
         return ChurchToolsKeyResolution(
             baseKey: baseKey,
             baseSource: baseSource,
@@ -193,16 +201,33 @@ enum ChurchToolsKeyParser {
             parts.append(trimmedItemTitle)
         }
 
-        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedNote.isEmpty {
-            parts.append(trimmedNote)
-        }
+        let noteLines = note
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !isStandaloneKeyNoteLine($0) }
+        parts.append(contentsOf: noteLines)
 
         if let bpm, bpm > 0 {
             parts.append("\(bpm) BPM")
         }
 
         return parts.joined(separator: " · ")
+    }
+
+    /// Returns true when a single note line only states a key (e.g. `in D`, `in Bm (Hm)`, `Key: G`)
+    /// so it does not clutter the setlist notes beside the key column.
+    static func isStandaloneKeyNoteLine(_ line: String) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let regex = standaloneKeyLineRegex else { return false }
+        let nsLine = trimmed as NSString
+        guard let match = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: nsLine.length)),
+              match.numberOfRanges >= 2 else {
+            return false
+        }
+        let primaryRange = match.range(at: 1)
+        guard primaryRange.location != NSNotFound else { return false }
+        let primaryToken = nsLine.substring(with: primaryRange)
+        return parseKeyToken(primaryToken, allowLowercaseMinor: true) != nil
     }
 
     // MARK: - Private helpers
