@@ -3,7 +3,7 @@
   "name": "SimpleAUHost",
   "shortname": "simpleauhost",
   "description": "Tuning and Tune control for SimpleAUHost",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "license": "GPL-3.0-or-later",
   "repository": "https://github.com/staubichsauger/simple-au-host",
   "bugs": "https://github.com/staubichsauger/simple-au-host/issues",
