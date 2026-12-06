@@ -120,6 +120,22 @@ Setlist stepping does not wrap around:
 
 ---
 
+## ChurchTools
+
+### macOS keeps asking for my Keychain password
+SimpleAUHost stores your ChurchTools login token in **macOS Keychain** so it stays out of `.sahsession` show files.
+
+- When macOS asks to allow SimpleAUHost to access the Keychain item, enter your Mac login password and click **Always Allow** (clicking **Allow** grants access only once).
+- Because SimpleAUHost is not yet notarized with Apple, installing a new build changes its code signature, so macOS may prompt once again after an update—click **Always Allow** for the updated app.
+
+### ChurchTools test fails or no events appear
+- Confirm **Setup > ChurchTools > Server URL** uses `https://` and has no extra query string.
+- Click **Test** in **Setup > ChurchTools** to verify your login token is accepted by `/api/whoami`.
+- Confirm the ChurchTools user has permission to view the service calendars (`churchcal`) and event agendas (`churchservice: view` and `view agenda`).
+- Check **Setup > ChurchTools > Filter**—a typo or overly strict filter will hide matching events. Clear it to list all upcoming events.
+
+---
+
 ## Performance & Dropouts
 
 ### Audio clicks, pops, or dropouts

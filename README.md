@@ -66,7 +66,7 @@ Manage vocal tuning for every track from one clean **Perform** view—no plugin 
 
 - Toggle tuning on or off globally, or hit **Panic** to drop immediately to Chromatic.
 - Set per-track tuning strength (**Fast**, **Standard**, **Slow**, or **Custom**).
-- Build an ordered setlist with song titles, notes, and keys saved right inside the show.
+- Build an ordered setlist with song titles, notes, and keys saved right inside the show—or import and refresh it directly from **ChurchTools**.
 - Step through songs or stage a new key before applying it live.
 
 Direct parameter-level integration is built in for:

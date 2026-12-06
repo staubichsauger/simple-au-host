@@ -126,6 +126,24 @@ Use the **Previous** (`‹`) and **Next** (`›`) buttons in the Setlist header 
 
 Remember to press `⌘S` to save setlist edits to your show file.
 
+### Import and refresh a setlist from ChurchTools
+
+If your team plans services in **ChurchTools**, you can pull your ordered song list and keys straight into **Perform** (configure your server and login token once under [Setup > ChurchTools](#churchtools)):
+
+1. Click the **Import from ChurchTools** (calendar) button in the **Setlist** header (or **Import from ChurchTools…** when the setlist is empty).
+2. Pick a service from the upcoming events list (`Next 14 days` or `±30 days`) to preview its ordered songs, parsed keys, and notes.
+3. Review any key hints:
+   - Keys are resolved in order: **ChurchTools song key** → **arrangement name** (supporting patterns like `In D`, `G-Dur`, `B-Dur`, and uppercase Major / lowercase Minor such as `In a` → `A Minor`) → **Chromatic** (marked with an amber warning icon if no key is found).
+   - If an agenda item's note specifies a *different* key (for example `in G#`), an inline checkbox lets you choose whether to use the note override or keep the arrangement key.
+   - Standalone key-only lines in ChurchTools notes (like `in D` or `in Bm (Hm)`) are stripped from the Notes field automatically, and multi-line notes are flattened cleanly.
+4. Click **Import Setlist** (or **Replace Setlist** if songs already exist). While the engine is stopped, Song 1 is armed automatically; while running, your live key stays untouched until you select or step to a song.
+
+Once imported, a linked-event bar appears at the top of the setlist with a one-click **Refresh** button:
+
+- **Refresh** pulls last-minute song additions, removals, reordering, and key/note updates from ChurchTools without touching the live applied key.
+- Any keys, titles, or notes you edited locally during soundcheck—as well as manually added songs—are preserved across refreshes.
+- Click **×** on the linked-event bar to unlink the setlist from ChurchTools.
+
 ### Loading saved shows
 
 The **Shows** list (in both **Perform** and **Show**) displays every `.sahsession` file in `~/Music/SAH/Sessions`, newest first. Click any show to load it (the engine must be stopped). If you have unsaved changes, SimpleAUHost asks before replacing them.
@@ -249,6 +267,18 @@ Always test your actual plugins during a rehearsal with **Show > Diagnostics** o
 ### Companion status
 
 **Setup > Companion** shows the local control API endpoint (`http://127.0.0.1:52719`) and its status (**Listening** when ready). See the [Companion & Stream Deck guide](companion.md) for setup instructions.
+
+### ChurchTools
+
+Under **Setup > ChurchTools**, configure your connection once so operators can import and refresh setlists from **Perform**:
+
+- **Server URL:** Your ChurchTools instance URL using `https://` (for example, `https://yourchurch.church.tools`).
+- **Login token:** A ChurchTools person login token with read access to calendars, events, and agendas (`churchcal` + `churchservice` view/agenda permissions). Click **Save** or **Test** to verify the connection and store the token in **macOS Keychain**. The token is never written into `.sahsession` show files.
+- **Filter:** Optional comma-separated calendar or event name filter (for example, `10:30, 5pm`). Leave blank to show all events.
+- **Exclude:** Comma-separated words to skip placeholder items (defaults to `Platzhalter, Jingle`).
+
+> [!NOTE]
+> **macOS Keychain prompt:** When SimpleAUHost saves or reads your ChurchTools login token from macOS Keychain, macOS may ask for your Mac login password to grant access. Click **Always Allow** so you are not prompted again on every launch. Because SimpleAUHost is not yet notarized with Apple, macOS may ask once more after you install an updated build—click **Always Allow** again for the new version.
 
 ---
 

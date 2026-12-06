@@ -43,6 +43,7 @@ Workflow support:
 - Direct parameter-level integration with **Waves Tune Real-Time** and **Simple Live Tune**
 - Global tune on/off, **Key Panic** (instant Chromatic fallback), and per-track strength presets (**Fast**, **Standard**, **Slow**, **Custom**)
 - Ordered show setlist with song titles, notes, keys, direct selection, and next/previous stepping
+- Optional **ChurchTools** integration to import service setlists and refresh agenda updates live (with macOS Keychain token storage, arrangement/note key parsing, and preservation of local soundcheck edits)
 - Staged key editing with one-click **Apply** (`⌘↩`)
 - Local HTTP control API on `http://127.0.0.1:52719`
 - Dedicated Bitfocus Companion module (`companion/simple-au-host/`) with actions, feedbacks, and variables — see [docs/companion.md](docs/companion.md)
