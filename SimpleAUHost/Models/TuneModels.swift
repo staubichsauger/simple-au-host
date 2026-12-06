@@ -166,17 +166,20 @@ struct TuneSongEntry: Identifiable, Codable, Hashable {
     var title: String
     var key: TuneKeySelection
     var notes: String
+    var churchTools: ChurchToolsSongMetadata?
 
     init(
         id: UUID = UUID(),
         title: String,
         key: TuneKeySelection = TuneKeySelection(),
-        notes: String = ""
+        notes: String = "",
+        churchTools: ChurchToolsSongMetadata? = nil
     ) {
         self.id = id
         self.title = title
         self.key = key
         self.notes = notes
+        self.churchTools = churchTools
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -184,6 +187,7 @@ struct TuneSongEntry: Identifiable, Codable, Hashable {
         case title
         case key
         case notes
+        case churchTools
     }
 
     init(from decoder: Decoder) throws {
@@ -192,6 +196,7 @@ struct TuneSongEntry: Identifiable, Codable, Hashable {
         title = try container.decode(String.self, forKey: .title)
         key = try container.decode(TuneKeySelection.self, forKey: .key)
         notes = try container.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        churchTools = try container.decodeIfPresent(ChurchToolsSongMetadata.self, forKey: .churchTools)
     }
 
     var normalized: TuneSongEntry {
@@ -207,6 +212,42 @@ struct MultiTrackTuneState: Codable, Hashable {
     var appliedKey = TuneKeySelection()
     var songs: [TuneSongEntry] = []
     var selectedSongID: UUID?
+    var churchToolsEvent: ChurchToolsLinkedEvent?
+
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled
+        case stagedKey
+        case appliedKey
+        case songs
+        case selectedSongID
+        case churchToolsEvent
+    }
+
+    init(
+        isEnabled: Bool = true,
+        stagedKey: TuneKeySelection = TuneKeySelection(),
+        appliedKey: TuneKeySelection = TuneKeySelection(),
+        songs: [TuneSongEntry] = [],
+        selectedSongID: UUID? = nil,
+        churchToolsEvent: ChurchToolsLinkedEvent? = nil
+    ) {
+        self.isEnabled = isEnabled
+        self.stagedKey = stagedKey
+        self.appliedKey = appliedKey
+        self.songs = songs
+        self.selectedSongID = selectedSongID
+        self.churchToolsEvent = churchToolsEvent
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        stagedKey = try container.decodeIfPresent(TuneKeySelection.self, forKey: .stagedKey) ?? TuneKeySelection()
+        appliedKey = try container.decodeIfPresent(TuneKeySelection.self, forKey: .appliedKey) ?? TuneKeySelection()
+        songs = try container.decodeIfPresent([TuneSongEntry].self, forKey: .songs) ?? []
+        selectedSongID = try container.decodeIfPresent(UUID.self, forKey: .selectedSongID)
+        churchToolsEvent = try container.decodeIfPresent(ChurchToolsLinkedEvent.self, forKey: .churchToolsEvent)
+    }
 
     var normalized: MultiTrackTuneState {
         var state = self

@@ -60,6 +60,8 @@ extension MultiTrackViewModel {
 
     func createNewSession() {
         guard !isRunning else { return }
+        cancelChurchToolsRefresh()
+        churchToolsLastSyncedAt = nil
         sessionLoadAttemptToken &+= 1
         sessionLoadGeneration &+= 1
         isApplyingSessionState = true
@@ -204,6 +206,8 @@ extension MultiTrackViewModel {
         }
 
         let (session, sessions) = try decodedResult.get()
+        cancelChurchToolsRefresh()
+        churchToolsLastSyncedAt = session.tuneState?.churchToolsEvent?.lastSyncedAt
         sessionLoadGeneration &+= 1
         sessionDeviceResolutionAlert = nil
         applySession(session, sourceURL: url)

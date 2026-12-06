@@ -8,6 +8,7 @@ struct TuneControlPane: View {
 
     /// Song whose key editor is expanded inline; at most one at a time.
     @State private var editingKeySongID: UUID?
+    @State private var isShowingChurchToolsImport = false
     @FocusState private var focusedSongTitleID: UUID?
 
     var body: some View {
@@ -16,6 +17,9 @@ struct TuneControlPane: View {
             keySection
             Hairline()
             setlistSection
+        }
+        .sheet(isPresented: $isShowingChurchToolsImport) {
+            ChurchToolsImportSheet(viewModel: viewModel)
         }
     }
 
@@ -152,6 +156,13 @@ struct TuneControlPane: View {
                 .help("Next Song")
                 .disabled(!viewModel.canSelectNextTuneSong)
 
+                Button {
+                    isShowingChurchToolsImport = true
+                } label: {
+                    Image(systemName: "calendar.badge.plus")
+                }
+                .help("Import Setlist from ChurchTools…")
+
                 Button(action: addSong) {
                     Image(systemName: "plus")
                 }
@@ -159,38 +170,104 @@ struct TuneControlPane: View {
             }
             .buttonStyle(StudioIconButtonStyle(size: 24))
         } content: {
-            if viewModel.tuneSongs.isEmpty {
-                Button(action: addSong) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .bold))
-                        Text("Add the first song")
-                            .font(.system(size: 12))
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(StudioTheme.mutedText)
-                    .padding(.horizontal, 8)
-                    .frame(height: 30)
+            VStack(alignment: .leading, spacing: 0) {
+                if let linkedEvent = viewModel.tuneState.churchToolsEvent {
+                    churchToolsLinkedEventBar(linkedEvent)
                 }
-                .buttonStyle(StudioRowButtonStyle())
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(viewModel.tuneSongs.enumerated()), id: \.element.id) { index, song in
-                        TuneSongRow(
-                            viewModel: viewModel,
-                            song: song,
-                            index: index,
-                            isEditable: showsEditableSongRows,
-                            isEditingKey: editingKeySongID == song.id,
-                            focusedTitleID: $focusedSongTitleID,
-                            onToggleKeyEditor: {
-                                editingKeySongID = editingKeySongID == song.id ? nil : song.id
+
+                if viewModel.tuneSongs.isEmpty {
+                    HStack(spacing: 4) {
+                        Button(action: addSong) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("Add the first song")
+                                    .font(.system(size: 12))
+                                Spacer(minLength: 0)
                             }
-                        )
+                            .foregroundStyle(StudioTheme.mutedText)
+                            .padding(.horizontal, 8)
+                            .frame(height: 30)
+                        }
+                        .buttonStyle(StudioRowButtonStyle())
+
+                        Button("Import from ChurchTools…") {
+                            isShowingChurchToolsImport = true
+                        }
+                        .buttonStyle(StudioSecondaryButtonStyle())
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(viewModel.tuneSongs.enumerated()), id: \.element.id) { index, song in
+                            TuneSongRow(
+                                viewModel: viewModel,
+                                song: song,
+                                index: index,
+                                isEditable: showsEditableSongRows,
+                                isEditingKey: editingKeySongID == song.id,
+                                focusedTitleID: $focusedSongTitleID,
+                                onToggleKeyEditor: {
+                                    editingKeySongID = editingKeySongID == song.id ? nil : song.id
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    private func churchToolsLinkedEventBar(_ event: ChurchToolsLinkedEvent) -> some View {
+        let syncedAt = viewModel.churchToolsLastSyncedAt ?? event.lastSyncedAt
+        return HStack(spacing: 8) {
+            Image(systemName: "calendar")
+                .font(.system(size: 11))
+                .foregroundStyle(StudioTheme.accent)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(event.calendarTitle.map { "\(event.title) · \($0)" } ?? event.title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(StudioTheme.strongText)
+                    .lineLimit(1)
+                if let syncedAt {
+                    Text("Synced \(syncedAt.formatted(date: .omitted, time: .shortened))")
+                        .font(.system(size: 10))
+                        .foregroundStyle(StudioTheme.mutedText)
+                } else {
+                    Text("Linked to ChurchTools")
+                        .font(.system(size: 10))
+                        .foregroundStyle(StudioTheme.mutedText)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                viewModel.refreshLinkedChurchToolsSetlist()
+            } label: {
+                if viewModel.isRefreshingChurchToolsSetlist {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+            .buttonStyle(StudioIconButtonStyle(size: 22))
+            .disabled(viewModel.isRefreshingChurchToolsSetlist)
+            .help("Refresh Setlist from ChurchTools")
+
+            Button {
+                viewModel.unlinkChurchToolsEvent()
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(StudioIconButtonStyle(size: 22))
+            .help("Unlink ChurchTools Event")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(StudioTheme.control.opacity(0.6))
+        .overlay(alignment: .bottom) { Hairline() }
     }
 
     private func addSong() {
@@ -423,8 +500,17 @@ struct TuneSongRow: View {
 
     /// The key with a chevron hinting it opens an inline editor (down = closed, up = open).
     private func keyButton(isSelected: Bool) -> some View {
-        Button(action: onToggleKeyEditor) {
+        let isMissingCTKey = song.churchTools?.keySource == ChurchToolsKeyResolutionSource.none &&
+            !(song.churchTools?.keyModifiedLocally ?? false) &&
+            song.key.scaleMode == .chromatic
+
+        return Button(action: onToggleKeyEditor) {
             HStack(spacing: 4) {
+                if isMissingCTKey {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(StudioTheme.warning)
+                }
                 Text(song.key.title)
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                 // Always visible so the key reads as editable; brighter on hover and while open.
@@ -432,7 +518,11 @@ struct TuneSongRow: View {
                     .font(.system(size: 8, weight: .semibold))
                     .opacity(isHovering || isEditingKey ? 1 : 0.45)
             }
-            .foregroundStyle(isSelected || isEditingKey ? StudioTheme.accent : StudioTheme.secondaryText)
+            .foregroundStyle(
+                isMissingCTKey
+                    ? StudioTheme.warning
+                    : (isSelected || isEditingKey ? StudioTheme.accent : StudioTheme.secondaryText)
+            )
             .padding(.horizontal, 6)
             .frame(minWidth: 84, minHeight: 22, alignment: .trailing)
             .background(
@@ -442,7 +532,11 @@ struct TuneSongRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(isEditingKey ? "Close Key Editor" : "Edit Key")
+        .help(
+            isMissingCTKey
+                ? "No key found in ChurchTools — click to set key"
+                : (isEditingKey ? "Close Key Editor" : "Edit Key")
+        )
     }
 
     private var keyEditor: some View {

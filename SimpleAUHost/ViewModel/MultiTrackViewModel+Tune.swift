@@ -179,7 +179,11 @@ extension MultiTrackViewModel {
     func updateTuneSongKey(_ id: UUID, key: TuneKeySelection) {
         guard let index = tuneState.songs.firstIndex(where: { $0.id == id }) else { return }
         let normalizedKey = key.normalized
+        let previousKey = tuneState.songs[index].key.normalized
         tuneState.songs[index].key = normalizedKey
+        if normalizedKey != previousKey, tuneState.songs[index].churchTools != nil {
+            tuneState.songs[index].churchTools?.keyModifiedLocally = true
+        }
         if tuneState.selectedSongID == id {
             tuneState.stagedKey = normalizedKey
         }
@@ -207,12 +211,20 @@ extension MultiTrackViewModel {
 
     func updateTuneSongTitle(_ id: UUID, title: String) {
         guard let index = tuneState.songs.firstIndex(where: { $0.id == id }) else { return }
+        let previousTitle = tuneState.songs[index].title
         tuneState.songs[index].title = title
+        if title != previousTitle, tuneState.songs[index].churchTools != nil {
+            tuneState.songs[index].churchTools?.titleModifiedLocally = true
+        }
     }
 
     func updateTuneSongNotes(_ id: UUID, notes: String) {
         guard let index = tuneState.songs.firstIndex(where: { $0.id == id }) else { return }
+        let previousNotes = tuneState.songs[index].notes
         tuneState.songs[index].notes = notes
+        if notes != previousNotes, tuneState.songs[index].churchTools != nil {
+            tuneState.songs[index].churchTools?.notesModifiedLocally = true
+        }
     }
 
     func moveTuneSong(_ id: UUID, direction: Int) {
@@ -280,7 +292,11 @@ extension MultiTrackViewModel {
         }
 
         let normalizedKey = tuneState.stagedKey.normalized
+        let previousKey = tuneState.songs[selectedTuneSongIndex].key.normalized
         tuneState.songs[selectedTuneSongIndex].key = normalizedKey
+        if normalizedKey != previousKey, tuneState.songs[selectedTuneSongIndex].churchTools != nil {
+            tuneState.songs[selectedTuneSongIndex].churchTools?.keyModifiedLocally = true
+        }
         activateTuneSong(at: selectedTuneSongIndex, action: "Saved")
     }
 

@@ -96,6 +96,16 @@ final class MultiTrackViewModel: ObservableObject {
     @Published private(set) var startupSpecificSessionExists = false
     @Published var companionControlEndpointURLString = CompanionControlDefaults.baseURLString
     @Published var companionControlStatus = "Starting…"
+    @Published var churchToolsBaseURLString = ""
+    @Published var churchToolsAPIToken = ""
+    @Published var churchToolsCalendarFilterText = ""
+    @Published var churchToolsExcludeTermsText = ChurchToolsSettings.defaultExcludeTermsText
+    @Published var churchToolsConnectionStatus: String?
+    @Published var churchToolsConnectionSucceeded = false
+    @Published var churchToolsTokenError: String?
+    @Published var churchToolsLastSyncedAt: Date?
+    @Published var isTestingChurchToolsConnection = false
+    @Published var isRefreshingChurchToolsSetlist = false
     @Published var tuneState = MultiTrackTuneState()
     @Published private var trackPluginLatencyFrames: [UUID: Int] = [:]
 
@@ -103,6 +113,12 @@ final class MultiTrackViewModel: ObservableObject {
     let controller = MultiTrackAudioHostController()
     let companionControlServer = CompanionControlServer()
     let startupPreferencesStore: StartupPreferencesStore
+    let churchToolsPreferencesStore: ChurchToolsPreferencesStore
+    let churchToolsURLSession: URLSession
+    var churchToolsSavedToken = ""
+    var churchToolsRefreshGeneration: UInt64 = 0
+    var churchToolsRefreshTask: Task<Void, Never>?
+    var churchToolsConnectionTestTask: Task<Void, Never>?
     var latencyBufferSettings = MultiTrackLatencyBufferSettings(hardwareBufferSize: DefaultBufferSizes.hardwareFrames)
     private var audioDropoutMonitorTask: Task<Void, Never>?
     private var startupDropoutResetTask: Task<Void, Never>?
@@ -124,9 +140,19 @@ final class MultiTrackViewModel: ObservableObject {
     var isCurrentSessionStartupTemplate = false
     var sessionReloadRetryContext: SessionReloadRetryContext?
 
-    init(userDefaults: UserDefaults = .standard) {
+    init(
+        userDefaults: UserDefaults = .standard,
+        churchToolsTokenStorage: ChurchToolsTokenStorage = ChurchToolsKeychainStore(),
+        churchToolsURLSession: URLSession = .shared
+    ) {
         self.startupPreferencesStore = StartupPreferencesStore(userDefaults: userDefaults)
+        self.churchToolsPreferencesStore = ChurchToolsPreferencesStore(
+            userDefaults: userDefaults,
+            tokenStorage: churchToolsTokenStorage
+        )
+        self.churchToolsURLSession = churchToolsURLSession
         loadPersistedStartupPreferences()
+        loadPersistedChurchToolsSettings()
         setupSessionChangeObservers()
         setupPluginRegistrationObserver()
         startCompanionControlServer()
@@ -136,6 +162,8 @@ final class MultiTrackViewModel: ObservableObject {
         audioDropoutMonitorTask?.cancel()
         startupDropoutResetTask?.cancel()
         startupSessionExistenceTask?.cancel()
+        churchToolsRefreshTask?.cancel()
+        churchToolsConnectionTestTask?.cancel()
         companionControlServer.stop()
         let controller = controller
         if Thread.isMainThread {

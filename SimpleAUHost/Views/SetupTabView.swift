@@ -14,6 +14,7 @@ struct SetupTabView: View {
                 latencySection
                 startupSection
                 companionSection
+                churchToolsSection
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 24)
@@ -302,6 +303,106 @@ struct SetupTabView: View {
         case "Starting…": StudioTheme.warning
         case "Stopped": StudioTheme.mutedText
         default: StudioTheme.danger
+        }
+    }
+
+    // MARK: ChurchTools
+
+    private var churchToolsSection: some View {
+        StudioSection("ChurchTools") {
+            VStack(alignment: .leading, spacing: 12) {
+                StudioFormRow("Server URL") {
+                    TextField("https://yourchurch.church.tools", text: $viewModel.churchToolsBaseURLString)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(maxWidth: 320)
+                        .onSubmit { viewModel.persistChurchToolsSettings() }
+                        .onChange(of: viewModel.churchToolsBaseURLString) { _, _ in
+                            viewModel.persistChurchToolsSettings()
+                            viewModel.handleChurchToolsCredentialsEdited()
+                        }
+                }
+
+                StudioFormRow("Login token") {
+                    HStack(spacing: 8) {
+                        SecureField("Stored in macOS Keychain", text: $viewModel.churchToolsAPIToken)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(maxWidth: 220)
+                            .onSubmit { viewModel.saveChurchToolsTokenIfNeeded() }
+                            .onChange(of: viewModel.churchToolsAPIToken) { _, _ in
+                                viewModel.handleChurchToolsCredentialsEdited()
+                            }
+
+                        if viewModel.hasUnsavedChurchToolsToken {
+                            Button("Save") {
+                                viewModel.saveChurchToolsTokenIfNeeded()
+                            }
+                            .buttonStyle(StudioSecondaryButtonStyle())
+                        }
+
+                        Button(viewModel.isTestingChurchToolsConnection ? "Testing…" : "Test") {
+                            viewModel.testChurchToolsConnection()
+                        }
+                        .buttonStyle(StudioSecondaryButtonStyle())
+                        .disabled(viewModel.isTestingChurchToolsConnection || !viewModel.isChurchToolsConfigured)
+                    }
+                }
+
+                if let tokenError = viewModel.churchToolsTokenError {
+                    StudioFormRow("") {
+                        Text(tokenError)
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.danger)
+                    }
+                }
+
+                if let connectionStatus = viewModel.churchToolsConnectionStatus {
+                    StudioFormRow("") {
+                        HStack(spacing: 6) {
+                            StatusDot(
+                                color: viewModel.isTestingChurchToolsConnection
+                                    ? StudioTheme.warning
+                                    : (viewModel.churchToolsConnectionSucceeded ? StudioTheme.success : StudioTheme.danger)
+                            )
+                            Text(connectionStatus)
+                                .font(.system(size: 11))
+                                .foregroundStyle(
+                                    viewModel.churchToolsConnectionSucceeded ? StudioTheme.secondaryText : StudioTheme.danger
+                                )
+                        }
+                    }
+                }
+
+                StudioFormRow("Filter") {
+                    TextField("Optional calendar or event filter, e.g. 10:30, 5pm", text: $viewModel.churchToolsCalendarFilterText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(maxWidth: 320)
+                        .onChange(of: viewModel.churchToolsCalendarFilterText) { _, _ in
+                            viewModel.persistChurchToolsSettings()
+                        }
+                }
+
+                StudioFormRow("Exclude") {
+                    TextField("Platzhalter, Jingle", text: $viewModel.churchToolsExcludeTermsText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(maxWidth: 320)
+                        .onChange(of: viewModel.churchToolsExcludeTermsText) { _, _ in
+                            viewModel.persistChurchToolsSettings()
+                        }
+                }
+
+                StudioFormRow("") {
+                    Text("Token is saved in macOS Keychain on Save/Test and never stored inside show files.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(StudioTheme.mutedText)
+                }
+            }
+            .onDisappear {
+                viewModel.saveChurchToolsTokenIfNeeded()
+            }
         }
     }
 }
