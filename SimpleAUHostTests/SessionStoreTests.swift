@@ -181,6 +181,167 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(counter.load(), 0)
     }
 
+    func testTrackConfigurationDecodesTrimAndMuteDefaultsForOlderSessions() throws {
+        let json = """
+        {
+          "id": "00000000-0000-0000-0000-000000000010",
+          "name": "Lead Vocal",
+          "layout": "mono",
+          "inputStartChannel": 1,
+          "outputStartChannel": 1,
+          "latencyClass": "realtime",
+          "plugins": [],
+          "isEnabled": true
+        }
+        """
+
+        let track = try JSONDecoder().decode(MultiTrackTrackConfiguration.self, from: Data(json.utf8))
+
+        XCTAssertEqual(track.inputTrimDB, 0.0)
+        XCTAssertFalse(track.isMuted)
+    }
+
+    func testTrackConfigurationRoundTripsAndClampsTrimAndMute() throws {
+        let original = MultiTrackTrackConfiguration(
+            name: "Stereo Keys",
+            layout: .stereo,
+            inputTrimDB: 6.5,
+            isMuted: true
+        )
+
+        let data = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(MultiTrackTrackConfiguration.self, from: data)
+
+        XCTAssertEqual(decoded.inputTrimDB, 6.5)
+        XCTAssertTrue(decoded.isMuted)
+
+        let outOfRangeJSON = """
+        {
+          "id": "00000000-0000-0000-0000-000000000011",
+          "name": "Hot Mic",
+          "layout": "mono",
+          "inputStartChannel": 1,
+          "outputStartChannel": 1,
+          "latencyClass": "realtime",
+          "inputTrimDB": 24.0,
+          "isMuted": false,
+          "plugins": [],
+          "isEnabled": true
+        }
+        """
+        let clamped = try JSONDecoder().decode(MultiTrackTrackConfiguration.self, from: Data(outOfRangeJSON.utf8))
+        XCTAssertEqual(clamped.inputTrimDB, 12.0)
+    }
+
+    func testAtomicFloatOperations() {
+        let slot = AtomicFloat(0.25)
+        XCTAssertEqual(slot.load(), 0.25, accuracy: 1e-6)
+
+        slot.storeMax(0.1)
+        XCTAssertEqual(slot.load(), 0.25, accuracy: 1e-6)
+
+        slot.storeMax(0.85)
+        XCTAssertEqual(slot.load(), 0.85, accuracy: 1e-6)
+
+        slot.storeMax(Float.nan)
+        XCTAssertEqual(slot.load(), 0.85, accuracy: 1e-6)
+
+        let previous = slot.exchange(0.0)
+        XCTAssertEqual(previous, 0.85, accuracy: 1e-6)
+        XCTAssertEqual(slot.load(), 0.0, accuracy: 1e-6)
+    }
+
+    func testRealtimeGainSmootherRampsSmoothlyWithoutSteps() {
+        var smoother = RealtimeGainSmoother(initialGain: 1.0, sampleRate: 1000, rampDurationSeconds: 0.004)
+        XCTAssertEqual(smoother.rampFrames, 4)
+        XCTAssertTrue(smoother.prepare(targetGain: 1.0))
+
+        XCTAssertFalse(smoother.prepare(targetGain: 0.0))
+        let samples = (0..<4).map { _ in smoother.nextSampleGain() }
+        XCTAssertEqual(samples[0], 0.75, accuracy: 1e-5)
+        XCTAssertEqual(samples[1], 0.50, accuracy: 1e-5)
+        XCTAssertEqual(samples[2], 0.25, accuracy: 1e-5)
+        XCTAssertEqual(samples[3], 0.0, accuracy: 1e-5)
+        XCTAssertTrue(smoother.prepare(targetGain: 0.0))
+    }
+
+    @MainActor
+    func testTrackMeterStoreBallisticsPeakHoldAndClipLatch() {
+        let store = TrackMeterStore()
+        let trackID = UUID()
+
+        store.ingest([
+            RawTrackMeterSample(
+                trackID: trackID,
+                channelCount: 2,
+                inputPeakLeft: 0.5,
+                inputPeakRight: 1.05,
+                outputPeakLeft: 0.25,
+                outputPeakRight: 0.5,
+                inputClipped: true,
+                outputClipped: false
+            )
+        ], deltaTime: 0.04)
+
+        let initial = store.meterState(for: trackID, channelCount: 2)
+        XCTAssertEqual(initial.inputLeft.levelLinear, 0.5, accuracy: 1e-5)
+        XCTAssertEqual(initial.inputRight?.levelLinear ?? 0, 1.05, accuracy: 1e-5)
+        XCTAssertTrue(initial.isClipped)
+        XCTAssertTrue(initial.hasSignal)
+
+        // A slightly lower peak must never decay below the measured peak.
+        store.ingest([
+            RawTrackMeterSample(
+                trackID: trackID,
+                channelCount: 2,
+                inputPeakLeft: 0.49,
+                inputPeakRight: 0.49,
+                outputPeakLeft: 0.24,
+                outputPeakRight: 0.49,
+                inputClipped: false,
+                outputClipped: false
+            )
+        ], deltaTime: 0.04)
+        XCTAssertEqual(store.meterState(for: trackID, channelCount: 2).inputLeft.levelLinear, 0.49, accuracy: 1e-5)
+
+        // Feed silence: level should decay while peak hold stays pinned and clip stays latched.
+        store.ingest([
+            RawTrackMeterSample(
+                trackID: trackID,
+                channelCount: 2,
+                inputPeakLeft: 0,
+                inputPeakRight: 0,
+                outputPeakLeft: 0,
+                outputPeakRight: 0,
+                inputClipped: false,
+                outputClipped: false
+            )
+        ], deltaTime: 0.04)
+
+        let decayed = store.meterState(for: trackID, channelCount: 2)
+        XCTAssertLessThan(decayed.inputLeft.levelLinear, 0.5)
+        XCTAssertEqual(decayed.inputLeft.peakHoldLinear, 0.5, accuracy: 1e-5)
+        XCTAssertTrue(decayed.isClipped)
+
+        store.clearClip(for: trackID)
+        XCTAssertFalse(store.meterState(for: trackID, channelCount: 2).isClipped)
+
+        // A stale peak >= 1.0 arriving with authoritative clip flags false must not re-latch clip.
+        store.ingest([
+            RawTrackMeterSample(
+                trackID: trackID,
+                channelCount: 2,
+                inputPeakLeft: 1.1,
+                inputPeakRight: 0.2,
+                outputPeakLeft: 1.0,
+                outputPeakRight: 0.0,
+                inputClipped: false,
+                outputClipped: false
+            )
+        ], deltaTime: 0.04)
+        XCTAssertFalse(store.meterState(for: trackID, channelCount: 2).isClipped)
+    }
+
     func testFloatRingBufferRoundTripAndWraparound() {
         let ring = FloatRingBuffer()
         XCTAssertTrue(ring.initialize(minimumCapacity: 60))

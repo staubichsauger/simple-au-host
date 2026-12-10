@@ -36,6 +36,24 @@ interface SimpleAUHostTuneState {
 	canSelectNextSong: boolean
 }
 
+interface SimpleAUHostTrackState {
+	id: string
+	index: number
+	name: string
+	layout: string
+	isEnabled: boolean
+	isMuted: boolean
+	inputTrimDB: number
+	inputPeakDB: number
+	outputPeakDB: number
+	inputChannelPeaksDB: number[]
+	outputChannelPeaksDB: number[]
+	hasSignal: boolean
+	isClipped: boolean
+	inputClipped: boolean
+	outputClipped: boolean
+}
+
 interface SimpleAUHostState {
 	apiVersion: number
 	appMode: string
@@ -44,6 +62,7 @@ interface SimpleAUHostState {
 	statusMessage: string
 	isRunning: boolean
 	tune: SimpleAUHostTuneState
+	tracks?: SimpleAUHostTrackState[]
 }
 
 interface SimpleAUHostCommandResponse {
@@ -115,6 +134,41 @@ function optionString(value: unknown): string {
 	return typeof value === 'string' ? value : ''
 }
 
+function optionNumber(value: unknown, fallback: number): number {
+	if (typeof value === 'number' && Number.isFinite(value)) {
+		return value
+	}
+	if (typeof value === 'string' && value.trim() !== '') {
+		const parsed = Number(value)
+		if (Number.isFinite(parsed)) {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+function formatMeterDB(value: number | null | undefined): string {
+	if (typeof value !== 'number' || !Number.isFinite(value) || value <= -119.5) {
+		return '-inf dB'
+	}
+	return `${value.toFixed(1)} dB`
+}
+
+function formatTrimDB(value: number | null | undefined): string {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		return '0.0 dB'
+	}
+	const sign = value > 0 ? '+' : ''
+	return `${sign}${value.toFixed(1)} dB`
+}
+
+function trackByIndex(state: SimpleAUHostState | null, trackIndex: number): SimpleAUHostTrackState | undefined {
+	if (!state?.tracks || !Number.isInteger(trackIndex) || trackIndex < 1) {
+		return undefined
+	}
+	return state.tracks.find((track) => track.index === trackIndex) ?? state.tracks[trackIndex - 1]
+}
+
 function keyMatches(
 	key: SimpleAUHostKeyState | null | undefined,
 	root: string,
@@ -130,7 +184,7 @@ function keyMatches(
 
 class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 	private static readonly requestTimeoutMs = 3000
-	private static readonly pollIntervalMs = 1000
+	private static readonly pollIntervalMs = 250
 	private static readonly maximumResponseBytes = 256 * 1024
 
 	config: ModuleConfig = {
@@ -147,6 +201,7 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 	private isPolling = false
 	private isDestroyed = false
 	private lastPublishedVariablesKey: string | null = null
+	private publishedTrackVariableCount = 0
 
 	async init(config: ModuleConfig): Promise<void> {
 		this.isDestroyed = false
@@ -321,6 +376,101 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 				options: [],
 				callback: async () => {
 					await this.postAction('/api/v1/actions/tune/step-song', { direction: -1 })
+				},
+			},
+			track_set_mute: {
+				name: 'Set Track Mute',
+				options: [
+					{
+						type: 'number',
+						id: 'trackIndex',
+						label: 'Track Number (1-based)',
+						default: 1,
+						min: 1,
+						max: 64,
+					},
+					{
+						type: 'dropdown',
+						id: 'state',
+						label: 'Mute State',
+						default: 'toggle',
+						choices: [
+							{ id: 'toggle', label: 'Toggle' },
+							{ id: 'mute', label: 'Mute' },
+							{ id: 'unmute', label: 'Unmute' },
+						],
+					},
+				],
+				callback: async (event) => {
+					const trackIndex = Math.round(optionNumber(event.options.trackIndex, 1))
+					const stateOption = optionString(event.options.state)
+					if (stateOption === 'mute') {
+						await this.postAction('/api/v1/actions/track/mute', { trackIndex, muted: true })
+					} else if (stateOption === 'unmute') {
+						await this.postAction('/api/v1/actions/track/mute', { trackIndex, muted: false })
+					} else {
+						await this.postAction('/api/v1/actions/track/mute', { trackIndex, toggle: true })
+					}
+				},
+			},
+			track_toggle_mute: {
+				name: 'Toggle Track Mute',
+				options: [
+					{
+						type: 'number',
+						id: 'trackIndex',
+						label: 'Track Number (1-based)',
+						default: 1,
+						min: 1,
+						max: 64,
+					},
+				],
+				callback: async (event) => {
+					const trackIndex = Math.round(optionNumber(event.options.trackIndex, 1))
+					await this.postAction('/api/v1/actions/track/mute', { trackIndex, toggle: true })
+				},
+			},
+			track_nudge_trim: {
+				name: 'Nudge Track Input Trim',
+				options: [
+					{
+						type: 'number',
+						id: 'trackIndex',
+						label: 'Track Number (1-based)',
+						default: 1,
+						min: 1,
+						max: 64,
+					},
+					{
+						type: 'number',
+						id: 'deltaDB',
+						label: 'Trim Delta (dB)',
+						default: 1,
+						min: -12,
+						max: 12,
+					},
+				],
+				callback: async (event) => {
+					const trackIndex = Math.round(optionNumber(event.options.trackIndex, 1))
+					const deltaDB = optionNumber(event.options.deltaDB, 1)
+					await this.postAction('/api/v1/actions/track/trim', { trackIndex, deltaDB })
+				},
+			},
+			track_clear_clip: {
+				name: 'Clear Track Clip Indicator',
+				options: [
+					{
+						type: 'number',
+						id: 'trackIndex',
+						label: 'Track Number (0 = All)',
+						default: 0,
+						min: 0,
+						max: 64,
+					},
+				],
+				callback: async (event) => {
+					const trackIndex = Math.round(optionNumber(event.options.trackIndex, 0))
+					await this.postAction('/api/v1/actions/track/clear-clip', trackIndex > 0 ? { trackIndex } : {})
 				},
 			},
 		})
@@ -517,11 +667,80 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 					)
 				},
 			},
+			track_signal_present: {
+				name: 'Track Signal Present',
+				type: 'boolean',
+				defaultStyle: {
+					bgcolor: combineRgb(32, 128, 64),
+					color: combineRgb(255, 255, 255),
+				},
+				options: [
+					{
+						type: 'number',
+						id: 'trackIndex',
+						label: 'Track Number (1-based)',
+						default: 1,
+						min: 1,
+						max: 64,
+					},
+				],
+				callback: (feedback) => {
+					const trackIndex = Math.round(optionNumber(feedback.options.trackIndex, 1))
+					return trackByIndex(this.state, trackIndex)?.hasSignal ?? false
+				},
+			},
+			track_clip: {
+				name: 'Track Clipping',
+				type: 'boolean',
+				defaultStyle: {
+					bgcolor: combineRgb(200, 32, 32),
+					color: combineRgb(255, 255, 255),
+				},
+				options: [
+					{
+						type: 'number',
+						id: 'trackIndex',
+						label: 'Track Number (1-based)',
+						default: 1,
+						min: 1,
+						max: 64,
+					},
+				],
+				callback: (feedback) => {
+					const trackIndex = Math.round(optionNumber(feedback.options.trackIndex, 1))
+					return trackByIndex(this.state, trackIndex)?.isClipped ?? false
+				},
+			},
+			track_muted: {
+				name: 'Track Muted',
+				type: 'boolean',
+				defaultStyle: {
+					bgcolor: combineRgb(180, 40, 40),
+					color: combineRgb(255, 255, 255),
+				},
+				options: [
+					{
+						type: 'number',
+						id: 'trackIndex',
+						label: 'Track Number (1-based)',
+						default: 1,
+						min: 1,
+						max: 64,
+					},
+				],
+				callback: (feedback) => {
+					const trackIndex = Math.round(optionNumber(feedback.options.trackIndex, 1))
+					return trackByIndex(this.state, trackIndex)?.isMuted ?? false
+				},
+			},
 		})
 	}
 
 	private updateVariableDefinitions(): void {
-		this.setVariableDefinitions([
+		const trackCount = this.state?.tracks?.length ?? 0
+		this.publishedTrackVariableCount = trackCount
+
+		const definitions = [
 			{ variableId: 'session_name', name: 'Current session name' },
 			{ variableId: 'status_message', name: 'Current status message' },
 			{ variableId: 'engine_running', name: 'Engine running flag' },
@@ -537,16 +756,37 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 			{ variableId: 'next_song_key_title', name: 'Next song key title' },
 			{ variableId: 'song_position', name: 'Selected song position (1-based)' },
 			{ variableId: 'song_count', name: 'Song count' },
-		])
+			{ variableId: 'track_count', name: 'Track count' },
+		]
+
+		for (let i = 1; i <= trackCount; i++) {
+			definitions.push(
+				{ variableId: `track_${i}_name`, name: `Track ${i} name` },
+				{ variableId: `track_${i}_input_db`, name: `Track ${i} input level (dBFS)` },
+				{ variableId: `track_${i}_output_db`, name: `Track ${i} output level (dBFS)` },
+				{ variableId: `track_${i}_trim_db`, name: `Track ${i} input trim (dB)` },
+				{ variableId: `track_${i}_muted`, name: `Track ${i} muted flag` },
+				{ variableId: `track_${i}_clipped`, name: `Track ${i} clip latched flag` },
+				{ variableId: `track_${i}_signal`, name: `Track ${i} signal present flag` }
+			)
+		}
+
+		this.setVariableDefinitions(definitions)
 	}
 
 	private updateVariableValues(force = false): void {
+		const tracks = this.state?.tracks ?? []
+		if (tracks.length !== this.publishedTrackVariableCount) {
+			this.updateVariableDefinitions()
+			force = true
+		}
+
 		const songPosition =
 			this.state?.tune.selectedSongIndex !== null && this.state?.tune.selectedSongIndex !== undefined
 				? String(this.state.tune.selectedSongIndex + 1)
 				: ''
 
-		const values = {
+		const values: Record<string, string> = {
 			session_name: this.state?.sessionName ?? '',
 			status_message: this.state?.statusMessage ?? '',
 			engine_running: this.state?.isRunning ? 'true' : 'false',
@@ -562,6 +802,19 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 			next_song_key_title: this.state?.tune.nextSongKey?.title ?? '',
 			song_position: songPosition,
 			song_count: this.state ? String(this.state.tune.songCount) : '0',
+			track_count: String(tracks.length),
+		}
+
+		for (let i = 0; i < tracks.length; i++) {
+			const track = tracks[i]
+			const n = i + 1
+			values[`track_${n}_name`] = track.name
+			values[`track_${n}_input_db`] = formatMeterDB(track.inputPeakDB)
+			values[`track_${n}_output_db`] = formatMeterDB(track.outputPeakDB)
+			values[`track_${n}_trim_db`] = formatTrimDB(track.inputTrimDB)
+			values[`track_${n}_muted`] = track.isMuted ? 'true' : 'false'
+			values[`track_${n}_clipped`] = track.isClipped ? 'true' : 'false'
+			values[`track_${n}_signal`] = track.hasSignal ? 'true' : 'false'
 		}
 
 		const nextKey = JSON.stringify(values)

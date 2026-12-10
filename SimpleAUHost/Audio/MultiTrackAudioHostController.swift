@@ -538,6 +538,28 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         }
     }
 
+    func consumeTrackMeterSamples() -> [RawTrackMeterSample] {
+        currentTrackRuntimes().map { $0.consumeMeterSample() }
+    }
+
+    func setTrackInputTrimDB(_ decibels: Double, for trackID: UUID) {
+        currentTrackRuntimes().first(where: { $0.configuration.id == trackID })?.setInputTrimDB(decibels)
+    }
+
+    func setTrackMuted(_ isMuted: Bool, for trackID: UUID) {
+        currentTrackRuntimes().first(where: { $0.configuration.id == trackID })?.setMuted(isMuted)
+    }
+
+    func clearTrackClipLatch(for trackID: UUID) {
+        currentTrackRuntimes().first(where: { $0.configuration.id == trackID })?.clearClipLatch()
+    }
+
+    func clearAllTrackClipLatches() {
+        for runtime in currentTrackRuntimes() {
+            runtime.clearClipLatch()
+        }
+    }
+
     func applyPluginStates(
         for trackID: UUID,
         statesByInsertID: [UUID: Data]
@@ -1197,6 +1219,13 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         )
 
         drainStagedOutput(into: outputBuffers, frameCount: frameCount)
+
+        for runtime in bufferedTrackRuntimes {
+            runtime.applyOutputMuteAndMeter(into: outputBuffers, frameCount: frameCount)
+        }
+        for runtime in broadcastTrackRuntimes {
+            runtime.applyOutputMuteAndMeter(into: outputBuffers, frameCount: frameCount)
+        }
 
         for runtime in realtimeTrackRuntimes {
             runtime.mixRealtimeOutput(into: outputBuffers, hardwareFrames: frameCount)

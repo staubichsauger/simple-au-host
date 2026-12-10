@@ -401,7 +401,7 @@ extension MultiTrackViewModel {
         }
     }
 
-    private func trackHasConfiguredTuneInsert(_ track: MultiTrackTrackConfiguration) -> Bool {
+    func trackHasConfiguredTuneInsert(_ track: MultiTrackTrackConfiguration) -> Bool {
         track.plugins.contains { insert in
             guard let pluginID = insert.pluginID,
                   let plugin = plugins.first(where: { $0.id == pluginID }) else {

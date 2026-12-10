@@ -508,6 +508,43 @@ final class AtomicCounter: @unchecked Sendable {
     }
 }
 
+/// Owns a heap-allocated `SAHAtomicFloat` so its `_Atomic` value always has a
+/// stable shared address for lock-free audio-thread parameter and meter access.
+final class AtomicFloat: @unchecked Sendable {
+    private let pointer: UnsafeMutablePointer<SAHAtomicFloat>
+
+    init(_ initialValue: Float = 0) {
+        pointer = .allocate(capacity: 1)
+        pointer.initialize(to: SAHAtomicFloat())
+        SAHAtomicFloatStore(pointer, initialValue)
+    }
+
+    deinit {
+        pointer.deinitialize(count: 1)
+        pointer.deallocate()
+    }
+
+    @inline(__always)
+    func load() -> Float {
+        SAHAtomicFloatLoad(pointer)
+    }
+
+    @inline(__always)
+    func store(_ value: Float) {
+        SAHAtomicFloatStore(pointer, value)
+    }
+
+    @inline(__always)
+    func exchange(_ value: Float) -> Float {
+        SAHAtomicFloatExchange(pointer, value)
+    }
+
+    @inline(__always)
+    func storeMax(_ candidate: Float) {
+        SAHAtomicFloatStoreMax(pointer, candidate)
+    }
+}
+
 final class RenderTelemetry: @unchecked Sendable {
     static let defaultWarmupPasses: UInt64 = 10
     static let defaultMinimumSteadyStatePasses: UInt64 = 10
