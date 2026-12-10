@@ -49,6 +49,24 @@ struct CompanionControlTuneSnapshot: Codable, Sendable {
     let canSelectNextSong: Bool
 }
 
+struct CompanionControlTrackSnapshot: Codable, Sendable {
+    let id: String
+    let index: Int
+    let name: String
+    let layout: String
+    let isEnabled: Bool
+    let isMuted: Bool
+    let inputTrimDB: Double
+    let inputPeakDB: Double
+    let outputPeakDB: Double
+    let inputChannelPeaksDB: [Double]
+    let outputChannelPeaksDB: [Double]
+    let hasSignal: Bool
+    let isClipped: Bool
+    let inputClipped: Bool
+    let outputClipped: Bool
+}
+
 struct CompanionControlStateSnapshot: Codable, Sendable {
     let apiVersion: Int
     let appMode: String
@@ -57,6 +75,7 @@ struct CompanionControlStateSnapshot: Codable, Sendable {
     let statusMessage: String
     let isRunning: Bool
     let tune: CompanionControlTuneSnapshot
+    let tracks: [CompanionControlTrackSnapshot]
 }
 
 struct CompanionControlCommandResponse: Codable, Sendable {
@@ -99,6 +118,28 @@ struct CompanionControlSetAccidentalRequest: Decodable, Sendable {
 
 struct CompanionControlStepSongRequest: Decodable, Sendable {
     let direction: Int
+}
+
+struct CompanionControlTrackMuteRequest: Decodable, Sendable {
+    let trackId: String?
+    let trackIndex: Int?
+    let trackName: String?
+    let muted: Bool?
+    let toggle: Bool?
+}
+
+struct CompanionControlTrackTrimRequest: Decodable, Sendable {
+    let trackId: String?
+    let trackIndex: Int?
+    let trackName: String?
+    let trimDB: Double?
+    let deltaDB: Double?
+}
+
+struct CompanionControlTrackClearClipRequest: Decodable, Sendable {
+    let trackId: String?
+    let trackIndex: Int?
+    let trackName: String?
 }
 
 struct CompanionControlHTTPRequest: Sendable {

@@ -137,6 +137,22 @@ enum TrackLatencyClass: String, CaseIterable, Codable, Identifiable {
 }
 
 struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
+    static let inputTrimDBRange: ClosedRange<Double> = -12.0...12.0
+    static let inputTrimStepDB: Double = 0.5
+
+    static func clampedInputTrimDB(_ value: Double) -> Double {
+        guard value.isFinite else { return 0.0 }
+        let clamped = min(max(value, inputTrimDBRange.lowerBound), inputTrimDBRange.upperBound)
+        // Normalize -0.0 to 0.0 for deterministic encoding and equality checks.
+        return clamped == 0 ? 0.0 : clamped
+    }
+
+    static func linearGain(forDecibels decibels: Double) -> Float {
+        let clamped = clampedInputTrimDB(decibels)
+        guard clamped != 0.0 else { return 1.0 }
+        return Float(pow(10.0, clamped / 20.0))
+    }
+
     struct PluginInsert: Identifiable, Codable, Hashable {
         let id: UUID
         private(set) var pluginID: String?
@@ -173,6 +189,8 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
     var isOutputAssigned: Bool
     var latencyClass: TrackLatencyClass
     var tuneStrength: TuneStrengthPreset
+    var inputTrimDB: Double
+    var isMuted: Bool
     var plugins: [PluginInsert]
     var isEnabled: Bool
 
@@ -185,6 +203,8 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         case isOutputAssigned
         case latencyClass
         case tuneStrength
+        case inputTrimDB
+        case isMuted
         case plugins
         case isEnabled
     }
@@ -198,6 +218,8 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         isOutputAssigned: Bool = true,
         latencyClass: TrackLatencyClass = .realtime,
         tuneStrength: TuneStrengthPreset = .standard,
+        inputTrimDB: Double = 0.0,
+        isMuted: Bool = false,
         plugins: [PluginInsert] = [],
         isEnabled: Bool = true
     ) {
@@ -209,6 +231,8 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         self.isOutputAssigned = isOutputAssigned
         self.latencyClass = latencyClass
         self.tuneStrength = tuneStrength
+        self.inputTrimDB = Self.clampedInputTrimDB(inputTrimDB)
+        self.isMuted = isMuted
         self.plugins = plugins
         self.isEnabled = isEnabled
     }
@@ -223,6 +247,10 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         isOutputAssigned = try container.decodeIfPresent(Bool.self, forKey: .isOutputAssigned) ?? true
         latencyClass = try container.decode(TrackLatencyClass.self, forKey: .latencyClass)
         tuneStrength = try container.decodeIfPresent(TuneStrengthPreset.self, forKey: .tuneStrength) ?? .standard
+        inputTrimDB = Self.clampedInputTrimDB(
+            try container.decodeIfPresent(Double.self, forKey: .inputTrimDB) ?? 0.0
+        )
+        isMuted = try container.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         plugins = try container.decode([PluginInsert].self, forKey: .plugins)
         isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
     }
@@ -237,6 +265,8 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         try container.encode(isOutputAssigned, forKey: .isOutputAssigned)
         try container.encode(latencyClass, forKey: .latencyClass)
         try container.encode(tuneStrength, forKey: .tuneStrength)
+        try container.encode(Self.clampedInputTrimDB(inputTrimDB), forKey: .inputTrimDB)
+        try container.encode(isMuted, forKey: .isMuted)
         try container.encode(plugins, forKey: .plugins)
         try container.encode(isEnabled, forKey: .isEnabled)
     }

@@ -42,6 +42,16 @@ extension MultiTrackAudioHostController {
         private let renderTelemetry = RenderTelemetry()
         private let liveStateMutatedFlag = AtomicCounter()
         private var initialPluginStateDigests: [Data]?
+        private let targetInputTrimGain: AtomicFloat
+        private let targetMuteGain: AtomicFloat
+        private var inputTrimSmoother: RealtimeGainSmoother
+        private var muteSmoother: RealtimeGainSmoother
+        private let inputPeakCh1 = AtomicFloat(0)
+        private let inputPeakCh2 = AtomicFloat(0)
+        private let outputPeakCh1 = AtomicFloat(0)
+        private let outputPeakCh2 = AtomicFloat(0)
+        private let inputClipLatched = AtomicCounter()
+        private let outputClipLatched = AtomicCounter()
 
         init(
             configuration: MultiTrackTrackConfiguration,
@@ -59,6 +69,12 @@ extension MultiTrackAudioHostController {
                 : max(hardwareBufferSize, internalBufferFrames)
             self.renderFrameCapacity = max(self.processingFrames, maximumRenderFrames)
             self.broadcastPrerollMultiplier = max(1, broadcastPrerollMultiplier)
+            let initialTrimGain = MultiTrackTrackConfiguration.linearGain(forDecibels: configuration.inputTrimDB)
+            let initialMuteGain: Float = configuration.isMuted ? 0.0 : 1.0
+            self.targetInputTrimGain = AtomicFloat(initialTrimGain)
+            self.targetMuteGain = AtomicFloat(initialMuteGain)
+            self.inputTrimSmoother = RealtimeGainSmoother(initialGain: initialTrimGain, sampleRate: sampleRate)
+            self.muteSmoother = RealtimeGainSmoother(initialGain: initialMuteGain, sampleRate: sampleRate)
 
             try prepareBuffers(hardwareBufferSize: hardwareBufferSize)
 
@@ -129,6 +145,33 @@ extension MultiTrackAudioHostController {
 
         func markLiveStateMutated() {
             liveStateMutatedFlag.store(1)
+        }
+
+        func setInputTrimDB(_ decibels: Double) {
+            targetInputTrimGain.store(MultiTrackTrackConfiguration.linearGain(forDecibels: decibels))
+        }
+
+        func setMuted(_ isMuted: Bool) {
+            targetMuteGain.store(isMuted ? 0.0 : 1.0)
+        }
+
+        func clearClipLatch() {
+            inputClipLatched.reset()
+            outputClipLatched.reset()
+        }
+
+        func consumeMeterSample() -> RawTrackMeterSample {
+            let isStereo = configuration.channelCount == 2
+            return RawTrackMeterSample(
+                trackID: configuration.id,
+                channelCount: configuration.channelCount,
+                inputPeakLeft: inputPeakCh1.exchange(0),
+                inputPeakRight: isStereo ? inputPeakCh2.exchange(0) : nil,
+                outputPeakLeft: outputPeakCh1.exchange(0),
+                outputPeakRight: isStereo ? outputPeakCh2.exchange(0) : nil,
+                inputClipped: inputClipLatched.load() != 0,
+                outputClipped: outputClipLatched.load() != 0
+            )
         }
 
         func hasBufferedOutput(frames: Int) -> Bool {
@@ -255,6 +298,8 @@ extension MultiTrackAudioHostController {
                let source = outputScratch2 {
                 destination.update(from: source, count: hardwareFrames)
             }
+
+            applyOutputMuteAndMeter(into: outputBuffers, frameCount: hardwareFrames)
         }
 
         func renderBufferedOutput(
@@ -467,18 +512,24 @@ extension MultiTrackAudioHostController {
         ) -> Bool {
             guard let outputScratch1 else { return false }
 
+            let originalInput2 = configuration.channelCount == 2 ? input2 : nil
+            let (trimmedInput1, trimmedInput2) = applyInputTrimAndMeter(
+                frameCount: frameCount,
+                input1: input1,
+                input2: originalInput2
+            )
+
             if plugins.isEmpty {
-                outputScratch1.update(from: input1, count: frameCount)
-                if configuration.channelCount == 2, let input2, let outputScratch2 {
-                    outputScratch2.update(from: input2, count: frameCount)
+                outputScratch1.update(from: trimmedInput1, count: frameCount)
+                if configuration.channelCount == 2, let trimmedInput2, let outputScratch2 {
+                    outputScratch2.update(from: trimmedInput2, count: frameCount)
                 }
                 renderSampleTime += Double(frameCount)
                 return true
             }
 
-            let originalInput2 = configuration.channelCount == 2 ? input2 : nil
-            var source1 = input1
-            var source2 = originalInput2
+            var source1 = trimmedInput1
+            var source2 = trimmedInput2
             var destination1 = outputScratch1
             var destination2 = configuration.channelCount == 2 ? outputScratch2 : nil
             let bytes = UInt32(frameCount * MemoryLayout<Float>.size)
@@ -517,9 +568,9 @@ extension MultiTrackAudioHostController {
                     currentInputFrameCount = 0
                     renderSampleTime += Double(frameCount)
                     recordDroppedFrames(UInt32(frameCount))
-                    outputScratch1.update(from: input1, count: frameCount)
-                    if configuration.channelCount == 2, let originalInput2, let outputScratch2 {
-                        outputScratch2.update(from: originalInput2, count: frameCount)
+                    outputScratch1.update(from: trimmedInput1, count: frameCount)
+                    if configuration.channelCount == 2, let trimmedInput2, let outputScratch2 {
+                        outputScratch2.update(from: trimmedInput2, count: frameCount)
                     }
                     return false
                 }
@@ -551,6 +602,178 @@ extension MultiTrackAudioHostController {
             }
             renderSampleTime += Double(frameCount)
             return true
+        }
+
+        private func applyInputTrimAndMeter(
+            frameCount: Int,
+            input1: UnsafeMutablePointer<Float>,
+            input2: UnsafeMutablePointer<Float>?
+        ) -> (UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>?) {
+            let isSteady = inputTrimSmoother.prepare(targetGain: targetInputTrimGain.load())
+            let isStereo = configuration.channelCount == 2 && input2 != nil
+            var peak1: Float = 0
+            var peak2: Float = 0
+            let effective1: UnsafeMutablePointer<Float>
+            let effective2: UnsafeMutablePointer<Float>?
+
+            if isSteady && inputTrimSmoother.currentGain == 1.0 {
+                peak1 = Self.peakMagnitude(input1, frameCount: frameCount)
+                if isStereo, let input2 {
+                    peak2 = Self.peakMagnitude(input2, frameCount: frameCount)
+                }
+                effective1 = input1
+                effective2 = input2
+            } else if let scratch1 = inputScratch1 {
+                let scratch2 = isStereo ? inputScratch2 : nil
+                if isSteady {
+                    let gain = inputTrimSmoother.currentGain
+                    for frameIndex in 0..<frameCount {
+                        let sample1 = input1[frameIndex] * gain
+                        scratch1[frameIndex] = sample1
+                        peak1 = Self.updatedPeak(peak1, for: sample1)
+                        if let input2, let scratch2 {
+                            let sample2 = input2[frameIndex] * gain
+                            scratch2[frameIndex] = sample2
+                            peak2 = Self.updatedPeak(peak2, for: sample2)
+                        }
+                    }
+                } else {
+                    for frameIndex in 0..<frameCount {
+                        let gain = inputTrimSmoother.nextSampleGain()
+                        let sample1 = input1[frameIndex] * gain
+                        scratch1[frameIndex] = sample1
+                        peak1 = Self.updatedPeak(peak1, for: sample1)
+                        if let input2, let scratch2 {
+                            let sample2 = input2[frameIndex] * gain
+                            scratch2[frameIndex] = sample2
+                            peak2 = Self.updatedPeak(peak2, for: sample2)
+                        }
+                    }
+                }
+                effective1 = scratch1
+                effective2 = scratch2
+            } else {
+                peak1 = Self.peakMagnitude(input1, frameCount: frameCount)
+                if isStereo, let input2 {
+                    peak2 = Self.peakMagnitude(input2, frameCount: frameCount)
+                }
+                effective1 = input1
+                effective2 = input2
+            }
+
+            if peak1 > 0 {
+                inputPeakCh1.storeMax(peak1)
+            }
+            if isStereo && peak2 > 0 {
+                inputPeakCh2.storeMax(peak2)
+            }
+            if peak1 >= 1.0 || peak2 >= 1.0 {
+                inputClipLatched.store(1)
+            }
+            return (effective1, effective2)
+        }
+
+        /// Applies the smoothed mute gain and measures output peak directly on
+        /// the track's exclusive hardware output span so mute takes effect on
+        /// the next hardware callback even for queued buffered/broadcast audio.
+        func applyOutputMuteAndMeter(
+            into outputBuffers: UnsafeMutableAudioBufferListPointer,
+            frameCount: Int
+        ) {
+            guard configuration.isEnabled else { return }
+            let outputChannelOffset = configuration.outputStartChannel - 1
+            guard outputChannelOffset >= 0,
+                  outputChannelOffset < outputBuffers.count,
+                  let channel1 = outputBuffers[outputChannelOffset].mData?.assumingMemoryBound(to: Float.self) else {
+                return
+            }
+            let channel2: UnsafeMutablePointer<Float>? = if configuration.channelCount == 2,
+                outputChannelOffset + 1 < outputBuffers.count,
+                let pointer = outputBuffers[outputChannelOffset + 1].mData?.assumingMemoryBound(to: Float.self) {
+                pointer
+            } else {
+                nil
+            }
+
+            let isStereo = channel2 != nil
+            let isSteady = muteSmoother.prepare(targetGain: targetMuteGain.load())
+            var peak1: Float = 0
+            var peak2: Float = 0
+
+            if isSteady {
+                let gain = muteSmoother.currentGain
+                if gain == 0.0 {
+                    clearAudioBuffer(channel1, frameCount: frameCount)
+                    if let channel2 {
+                        clearAudioBuffer(channel2, frameCount: frameCount)
+                    }
+                    return
+                }
+                if gain == 1.0 {
+                    peak1 = Self.peakMagnitude(channel1, frameCount: frameCount)
+                    if let channel2 {
+                        peak2 = Self.peakMagnitude(channel2, frameCount: frameCount)
+                    }
+                } else {
+                    for frameIndex in 0..<frameCount {
+                        let sample1 = channel1[frameIndex] * gain
+                        channel1[frameIndex] = sample1
+                        peak1 = Self.updatedPeak(peak1, for: sample1)
+                        if let channel2 {
+                            let sample2 = channel2[frameIndex] * gain
+                            channel2[frameIndex] = sample2
+                            peak2 = Self.updatedPeak(peak2, for: sample2)
+                        }
+                    }
+                }
+            } else {
+                for frameIndex in 0..<frameCount {
+                    let gain = muteSmoother.nextSampleGain()
+                    if gain == 0.0 {
+                        channel1[frameIndex] = 0.0
+                        if let channel2 {
+                            channel2[frameIndex] = 0.0
+                        }
+                    } else {
+                        let sample1 = channel1[frameIndex] * gain
+                        channel1[frameIndex] = sample1
+                        peak1 = Self.updatedPeak(peak1, for: sample1)
+                        if let channel2 {
+                            let sample2 = channel2[frameIndex] * gain
+                            channel2[frameIndex] = sample2
+                            peak2 = Self.updatedPeak(peak2, for: sample2)
+                        }
+                    }
+                }
+            }
+
+            if peak1 > 0 {
+                outputPeakCh1.storeMax(peak1)
+            }
+            if isStereo && peak2 > 0 {
+                outputPeakCh2.storeMax(peak2)
+            }
+            if peak1 >= 1.0 || peak2 >= 1.0 {
+                outputClipLatched.store(1)
+            }
+        }
+
+        @inline(__always)
+        private static func updatedPeak(_ currentPeak: Float, for sample: Float) -> Float {
+            guard sample.isFinite else {
+                return max(currentPeak, 2.0)
+            }
+            let magnitude = abs(sample)
+            return magnitude > currentPeak ? magnitude : currentPeak
+        }
+
+        @inline(__always)
+        private static func peakMagnitude(_ buffer: UnsafePointer<Float>, frameCount: Int) -> Float {
+            var peak: Float = 0
+            for frameIndex in 0..<frameCount {
+                peak = updatedPeak(peak, for: buffer[frameIndex])
+            }
+            return peak
         }
 
         private func recordDroppedFrames(_ frameCount: UInt32) {

@@ -66,3 +66,61 @@ struct TrackPluginLatencySnapshot: Hashable {
     let trackID: UUID
     let pluginLatencyFrames: Int
 }
+
+struct RawTrackMeterSample: Sendable, Equatable {
+    let trackID: UUID
+    let channelCount: Int
+    let inputPeakLeft: Float
+    let inputPeakRight: Float?
+    let outputPeakLeft: Float
+    let outputPeakRight: Float?
+    let inputClipped: Bool
+    let outputClipped: Bool
+}
+
+/// Lock-free, allocation-free linear gain ramp used on the audio thread so
+/// live trim and mute changes transition smoothly without clicks.
+struct RealtimeGainSmoother {
+    private(set) var currentGain: Float
+    private var activeTargetGain: Float
+    private var stepPerSample: Float = 0
+    private var remainingRampFrames: Int = 0
+    let rampFrames: Int
+
+    init(initialGain: Float, sampleRate: Double, rampDurationSeconds: Double = 0.008) {
+        self.currentGain = initialGain
+        self.activeTargetGain = initialGain
+        self.rampFrames = max(1, Int((max(1.0, sampleRate) * rampDurationSeconds).rounded()))
+    }
+
+    /// Updates the target gain if it changed and returns `true` when steady
+    /// (no ramp in progress).
+    @inline(__always)
+    mutating func prepare(targetGain: Float) -> Bool {
+        if targetGain != activeTargetGain {
+            activeTargetGain = targetGain
+            let delta = targetGain - currentGain
+            if abs(delta) < 1e-6 {
+                currentGain = targetGain
+                stepPerSample = 0
+                remainingRampFrames = 0
+            } else {
+                stepPerSample = delta / Float(rampFrames)
+                remainingRampFrames = rampFrames
+            }
+        }
+        return remainingRampFrames == 0
+    }
+
+    @inline(__always)
+    mutating func nextSampleGain() -> Float {
+        if remainingRampFrames > 0 {
+            currentGain += stepPerSample
+            remainingRampFrames -= 1
+            if remainingRampFrames == 0 {
+                currentGain = activeTargetGain
+            }
+        }
+        return currentGain
+    }
+}

@@ -110,4 +110,116 @@ final class CompanionControlParserTests: XCTestCase {
 
         XCTAssertEqual(bodyMessage, "Request body is too large.")
     }
+
+    @MainActor
+    func testCompanionTrackMuteTrimClearClipAndStateSnapshot() throws {
+        let suiteName = "SimpleAUHostTests.CompanionTrack.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let viewModel = MultiTrackViewModel(userDefaults: defaults)
+        viewModel.companionControlServer.stop()
+        let track = MultiTrackTrackConfiguration(name: "Vocal 1", layout: .mono)
+        viewModel.tracks = [track]
+        viewModel.meterStore.ingest([
+            RawTrackMeterSample(
+                trackID: track.id,
+                channelCount: 1,
+                inputPeakLeft: 1.0,
+                inputPeakRight: nil,
+                outputPeakLeft: 0.5,
+                outputPeakRight: nil,
+                inputClipped: true,
+                outputClipped: false
+            )
+        ])
+
+        let stateRequest = CompanionControlHTTPRequest(
+            method: "GET",
+            path: "/api/v1/state",
+            headers: ["host": "127.0.0.1:52719"],
+            body: Data()
+        )
+        let stateResponse = viewModel.companionControlHTTPResponse(for: stateRequest)
+        XCTAssertEqual(stateResponse.statusCode, 200)
+        let snapshot = try JSONDecoder().decode(CompanionControlStateSnapshot.self, from: stateResponse.body)
+        XCTAssertEqual(snapshot.tracks.count, 1)
+        XCTAssertEqual(snapshot.tracks[0].name, "Vocal 1")
+        XCTAssertFalse(snapshot.tracks[0].isMuted)
+        XCTAssertTrue(snapshot.tracks[0].isClipped)
+        XCTAssertTrue(snapshot.tracks[0].hasSignal)
+
+        // Toggle mute via trackIndex
+        let muteRequest = CompanionControlHTTPRequest(
+            method: "POST",
+            path: "/api/v1/actions/track/mute",
+            headers: ["host": "127.0.0.1:52719", "content-type": "application/json"],
+            body: Data(#"{"trackIndex":1,"toggle":true}"#.utf8)
+        )
+        let muteResponse = viewModel.companionControlHTTPResponse(for: muteRequest)
+        XCTAssertEqual(muteResponse.statusCode, 200)
+        let mutePayload = try JSONDecoder().decode(CompanionControlCommandResponse.self, from: muteResponse.body)
+        XCTAssertTrue(mutePayload.ok)
+        XCTAssertTrue(mutePayload.state.tracks[0].isMuted)
+        XCTAssertTrue(viewModel.tracks[0].isMuted)
+
+        // Nudge trim up by 2.5 dB
+        let trimRequest = CompanionControlHTTPRequest(
+            method: "POST",
+            path: "/api/v1/actions/track/trim",
+            headers: ["host": "127.0.0.1:52719", "content-type": "application/json"],
+            body: Data(#"{"trackIndex":1,"deltaDB":2.5}"#.utf8)
+        )
+        let trimResponse = viewModel.companionControlHTTPResponse(for: trimRequest)
+        XCTAssertEqual(trimResponse.statusCode, 200)
+        let trimPayload = try JSONDecoder().decode(CompanionControlCommandResponse.self, from: trimResponse.body)
+        XCTAssertTrue(trimPayload.ok)
+        XCTAssertEqual(trimPayload.state.tracks[0].inputTrimDB, 2.5, accuracy: 1e-6)
+
+        // Clear clip indicator
+        let clearClipRequest = CompanionControlHTTPRequest(
+            method: "POST",
+            path: "/api/v1/actions/track/clear-clip",
+            headers: ["host": "127.0.0.1:52719", "content-type": "application/json"],
+            body: Data(#"{"trackIndex":1}"#.utf8)
+        )
+        let clearClipResponse = viewModel.companionControlHTTPResponse(for: clearClipRequest)
+        XCTAssertEqual(clearClipResponse.statusCode, 200)
+        let clearClipPayload = try JSONDecoder().decode(CompanionControlCommandResponse.self, from: clearClipResponse.body)
+        XCTAssertTrue(clearClipPayload.ok)
+        XCTAssertFalse(clearClipPayload.state.tracks[0].isClipped)
+
+        // Out-of-range trackIndex (including Int.min) must return HTTP 400 without trapping.
+        for badIndex in [Int.min, 0, 2] {
+            let badRequest = CompanionControlHTTPRequest(
+                method: "POST",
+                path: "/api/v1/actions/track/mute",
+                headers: ["host": "127.0.0.1:52719", "content-type": "application/json"],
+                body: Data(#"{"trackIndex":\#(badIndex),"toggle":true}"#.utf8)
+            )
+            let badResponse = viewModel.companionControlHTTPResponse(for: badRequest)
+            XCTAssertEqual(badResponse.statusCode, 400)
+        }
+
+        // Mute request without explicit muted or toggle:true must return HTTP 400 and leave mute unchanged.
+        let beforeMute = viewModel.tracks[0].isMuted
+        let noopMuteRequest = CompanionControlHTTPRequest(
+            method: "POST",
+            path: "/api/v1/actions/track/mute",
+            headers: ["host": "127.0.0.1:52719", "content-type": "application/json"],
+            body: Data(#"{"trackIndex":1,"toggle":false}"#.utf8)
+        )
+        XCTAssertEqual(viewModel.companionControlHTTPResponse(for: noopMuteRequest).statusCode, 400)
+        XCTAssertEqual(viewModel.tracks[0].isMuted, beforeMute)
+
+        // Ambiguous trackName must return HTTP 400.
+        viewModel.tracks.append(MultiTrackTrackConfiguration(name: "Vocal 1", layout: .mono))
+        let ambiguousNameRequest = CompanionControlHTTPRequest(
+            method: "POST",
+            path: "/api/v1/actions/track/mute",
+            headers: ["host": "127.0.0.1:52719", "content-type": "application/json"],
+            body: Data(#"{"trackName":"Vocal 1","toggle":true}"#.utf8)
+        )
+        XCTAssertEqual(viewModel.companionControlHTTPResponse(for: ambiguousNameRequest).statusCode, 400)
+    }
 }

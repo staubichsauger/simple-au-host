@@ -33,7 +33,27 @@ extension MultiTrackViewModel {
                 },
                 canSelectPreviousSong: canSelectPreviousTuneSong,
                 canSelectNextSong: canSelectNextTuneSong
-            )
+            ),
+            tracks: tracks.enumerated().map { index, track in
+                let meter = meterStore.meterState(for: track.id, channelCount: track.channelCount)
+                return CompanionControlTrackSnapshot(
+                    id: track.id.uuidString,
+                    index: index + 1,
+                    name: track.name,
+                    layout: track.layout.rawValue,
+                    isEnabled: track.isEnabled,
+                    isMuted: track.isMuted,
+                    inputTrimDB: track.inputTrimDB,
+                    inputPeakDB: TrackMeterState.roundedDB(meter.inputPeakDB),
+                    outputPeakDB: TrackMeterState.roundedDB(meter.outputPeakDB),
+                    inputChannelPeaksDB: meter.inputChannelPeaksDB,
+                    outputChannelPeaksDB: meter.outputChannelPeaksDB,
+                    hasSignal: meter.hasSignal,
+                    isClipped: meter.isClipped,
+                    inputClipped: meter.inputClipped,
+                    outputClipped: meter.outputClipped
+                )
+            }
         )
     }
 
@@ -124,6 +144,11 @@ extension MultiTrackViewModel {
             } catch {
                 return companionControlErrorHTTPResponse(statusCode: 400, message: error.localizedDescription)
             }
+
+        case ("POST", "/api/v1/actions/track/mute"),
+             ("POST", "/api/v1/actions/track/trim"),
+             ("POST", "/api/v1/actions/track/clear-clip"):
+            return companionControlTrackActionHTTPResponse(for: request)
 
         case ("GET", _), ("POST", _):
             return companionControlErrorHTTPResponse(statusCode: 404, message: "No Companion control route matches \(request.path).")
@@ -293,6 +318,132 @@ extension MultiTrackViewModel {
 
         tuneState.stagedKey.accidental = accidental
         statusMessage = "Staged tune root \(tuneState.stagedKey.title)."
+    }
+
+    private func companionControlTrackActionHTTPResponse(
+        for request: CompanionControlHTTPRequest
+    ) -> CompanionControlHTTPResponse {
+        do {
+            switch request.path {
+            case "/api/v1/actions/track/mute":
+                let payload = try decodeCompanionControlRequest(CompanionControlTrackMuteRequest.self, from: request.body)
+                try applyCompanionControlTrackMute(payload)
+            case "/api/v1/actions/track/trim":
+                let payload = try decodeCompanionControlRequest(CompanionControlTrackTrimRequest.self, from: request.body)
+                try applyCompanionControlTrackTrim(payload)
+            case "/api/v1/actions/track/clear-clip":
+                try applyCompanionControlTrackClearClip(from: request.body)
+            default:
+                return companionControlErrorHTTPResponse(statusCode: 404, message: "No Companion control route matches \(request.path).")
+            }
+            return companionControlCommandHTTPResponse()
+        } catch {
+            return companionControlErrorHTTPResponse(statusCode: 400, message: error.localizedDescription)
+        }
+    }
+
+    private func resolveCompanionControlTrack(
+        trackId: String?,
+        trackIndex: Int?,
+        trackName: String?
+    ) throws -> MultiTrackTrackConfiguration {
+        if let trackId, !trackId.isEmpty {
+            guard let uuid = UUID(uuidString: trackId),
+                  let track = tracks.first(where: { $0.id == uuid }) else {
+                throw AudioHostError("Track not found for id \(trackId).")
+            }
+            return track
+        }
+
+        if let trackIndex {
+            guard trackIndex >= 1, trackIndex <= tracks.count else {
+                throw AudioHostError("Track index \(trackIndex) is out of range.")
+            }
+            return tracks[trackIndex - 1]
+        }
+
+        if let trackName, !trackName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let trimmed = trackName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let matches = tracks.filter {
+                $0.name.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            }
+            guard let track = matches.first else {
+                throw AudioHostError("Track not found for name \(trimmed).")
+            }
+            guard matches.count == 1 else {
+                throw AudioHostError("Track name \(trimmed) is ambiguous. Specify trackId or trackIndex.")
+            }
+            return track
+        }
+
+        throw AudioHostError("Specify trackId, trackIndex, or trackName.")
+    }
+
+    private func applyCompanionControlTrackMute(_ payload: CompanionControlTrackMuteRequest) throws {
+        let track = try resolveCompanionControlTrack(
+            trackId: payload.trackId,
+            trackIndex: payload.trackIndex,
+            trackName: payload.trackName
+        )
+        let targetMuted: Bool
+        if payload.toggle == true {
+            targetMuted = !track.isMuted
+        } else if let muted = payload.muted {
+            targetMuted = muted
+        } else {
+            throw AudioHostError("Specify muted or set toggle to true.")
+        }
+        setTrackMuted(targetMuted, for: track.id)
+        statusMessage = "\(targetMuted ? "Muted" : "Unmuted") \(track.name)."
+    }
+
+    private func applyCompanionControlTrackTrim(_ payload: CompanionControlTrackTrimRequest) throws {
+        let track = try resolveCompanionControlTrack(
+            trackId: payload.trackId,
+            trackIndex: payload.trackIndex,
+            trackName: payload.trackName
+        )
+        if let trimDB = payload.trimDB {
+            guard trimDB.isFinite else {
+                throw AudioHostError("Track trim must be a finite number.")
+            }
+            setTrackInputTrimDB(trimDB, for: track.id)
+        } else if let deltaDB = payload.deltaDB {
+            guard deltaDB.isFinite else {
+                throw AudioHostError("Track trim delta must be a finite number.")
+            }
+            nudgeTrackInputTrimDB(deltaDB, for: track.id)
+        } else {
+            throw AudioHostError("Specify trimDB or deltaDB.")
+        }
+
+        if let updated = tracks.first(where: { $0.id == track.id }) {
+            let sign = updated.inputTrimDB > 0 ? "+" : ""
+            statusMessage = String(format: "Set %@ trim to %@%.1f dB.", updated.name, sign, updated.inputTrimDB)
+        }
+    }
+
+    private func applyCompanionControlTrackClearClip(from body: Data) throws {
+        if body.isEmpty {
+            clearAllTrackClips()
+            statusMessage = "Cleared clip indicators."
+            return
+        }
+
+        let payload = try decodeCompanionControlRequest(CompanionControlTrackClearClipRequest.self, from: body)
+        if payload.trackId == nil && (payload.trackIndex == nil || payload.trackIndex == 0) && payload.trackName == nil {
+            clearAllTrackClips()
+            statusMessage = "Cleared clip indicators."
+            return
+        }
+
+        let track = try resolveCompanionControlTrack(
+            trackId: payload.trackId,
+            trackIndex: payload.trackIndex,
+            trackName: payload.trackName
+        )
+        clearTrackClip(for: track.id)
+        statusMessage = "Cleared clip indicator on \(track.name)."
     }
 }
 

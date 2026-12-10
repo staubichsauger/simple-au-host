@@ -7,7 +7,7 @@ struct PerformTabView: View {
     var body: some View {
         HSplitView {
             performTrackBoard
-                .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             performTuningPane
                 .frame(minWidth: 460, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -17,19 +17,19 @@ struct PerformTabView: View {
     private var performTrackBoard: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                StudioSection("Tuner Tracks") {
-                    if viewModel.performTracks.isEmpty {
+                StudioSection("Tracks") {
+                    if viewModel.tracks.isEmpty {
                         HStack(spacing: 8) {
-                            Image(systemName: "tuningfork")
+                            Image(systemName: "waveform")
                                 .foregroundStyle(StudioTheme.mutedText)
-                            Text("Load a tuner plugin on a track in Rack")
+                            Text("Add a track in Rack")
                                 .font(.system(size: 12))
                                 .foregroundStyle(StudioTheme.mutedText)
                         }
                         .padding(.vertical, 4)
                     } else {
                         VStack(spacing: 0) {
-                            ForEach(viewModel.performTracks) { track in
+                            ForEach(viewModel.tracks) { track in
                                 performTrackRow(track)
                             }
                         }
@@ -46,33 +46,37 @@ struct PerformTabView: View {
     }
 
     private func performTrackRow(_ track: MultiTrackTrackConfiguration) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                StatusDot(color: track.isEnabled ? StudioTheme.success : StudioTheme.mutedText, size: 6)
-                    .help(track.isEnabled ? "Track enabled" : "Track disabled")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                StatusDot(color: trackStatusDotColor(for: track), size: 6)
+                    .help(trackStatusDotHelp(for: track))
                 Text(track.name)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(track.isEnabled ? StudioTheme.strongText : StudioTheme.mutedText)
                     .lineLimit(1)
-                    .frame(minWidth: 80, alignment: .leading)
+                    .frame(minWidth: 64, alignment: .leading)
 
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
 
-                Picker(
-                    "Tune Speed",
-                    selection: Binding(
-                        get: { track.tuneStrength },
-                        set: { viewModel.setTuneStrength($0, for: track.id) }
-                    )
-                ) {
-                    ForEach(TuneStrengthPreset.allCases) { preset in
-                        Text(preset.title).tag(preset)
+                muteButton(for: track)
+
+                if viewModel.trackHasConfiguredTuneInsert(track) {
+                    Picker(
+                        "Tune Speed",
+                        selection: Binding(
+                            get: { track.tuneStrength },
+                            set: { viewModel.setTuneStrength($0, for: track.id) }
+                        )
+                    ) {
+                        ForEach(TuneStrengthPreset.allCases) { preset in
+                            Text(preset.title).tag(preset)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .controlSize(.small)
-                .labelsHidden()
-                .fixedSize()
             }
 
             if let summary = viewModel.tuneStrengthParameterSummary(for: track) {
@@ -80,11 +84,113 @@ struct PerformTabView: View {
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(StudioTheme.mutedText)
                     .lineLimit(1)
-                    .padding(.leading, 16)
+                    .padding(.leading, 14)
             }
+
+            TrackMeterStripView(
+                trackID: track.id,
+                channelCount: track.channelCount,
+                isMuted: track.isMuted,
+                meterStore: viewModel.meterStore,
+                onClearClip: { viewModel.clearTrackClip(for: track.id) }
+            )
+            .padding(.leading, 14)
+
+            inputTrimRow(for: track)
+                .padding(.leading, 14)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .overlay(alignment: .bottom) { Hairline() }
+    }
+
+    private func muteButton(for track: MultiTrackTrackConfiguration) -> some View {
+        Button {
+            viewModel.toggleTrackMute(for: track.id)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: track.isMuted ? "speaker.slash.fill" : "speaker.wave.2")
+                    .font(.system(size: 9, weight: .bold))
+                Text("MUTE")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(track.isMuted ? StudioTheme.danger : StudioTheme.control)
+            )
+            .foregroundStyle(track.isMuted ? Color.white : StudioTheme.secondaryText)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(track.isMuted ? "Unmute track output" : "Mute track output")
+    }
+
+    private func inputTrimRow(for track: MultiTrackTrackConfiguration) -> some View {
+        HStack(spacing: 6) {
+            Text("TRIM")
+                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                .foregroundStyle(StudioTheme.mutedText)
+                .frame(width: 28, alignment: .leading)
+
+            Button {
+                viewModel.nudgeTrackInputTrimDB(-1.0, for: track.id)
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .buttonStyle(StudioIconButtonStyle(size: 18))
+            .disabled(track.inputTrimDB <= MultiTrackTrackConfiguration.inputTrimDBRange.lowerBound)
+            .help("Decrease input trim by 1 dB")
+
+            Slider(
+                value: Binding(
+                    get: { track.inputTrimDB },
+                    set: { viewModel.setTrackInputTrimDB($0, for: track.id) }
+                ),
+                in: MultiTrackTrackConfiguration.inputTrimDBRange,
+                step: MultiTrackTrackConfiguration.inputTrimStepDB
+            )
+            .controlSize(.mini)
+
+            Button {
+                viewModel.nudgeTrackInputTrimDB(1.0, for: track.id)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .buttonStyle(StudioIconButtonStyle(size: 18))
+            .disabled(track.inputTrimDB >= MultiTrackTrackConfiguration.inputTrimDBRange.upperBound)
+            .help("Increase input trim by 1 dB")
+
+            Button {
+                viewModel.resetTrackInputTrim(for: track.id)
+            } label: {
+                Text(Self.formattedTrimDB(track.inputTrimDB))
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(track.inputTrimDB == 0 ? StudioTheme.mutedText : StudioTheme.accent)
+                    .frame(width: 52, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(track.inputTrimDB == 0)
+            .help("Input trim (applied before plugins). Click to reset to 0.0 dB.")
+        }
+    }
+
+    private func trackStatusDotColor(for track: MultiTrackTrackConfiguration) -> Color {
+        guard track.isEnabled else { return StudioTheme.mutedText }
+        return track.isMuted ? StudioTheme.danger : StudioTheme.success
+    }
+
+    private func trackStatusDotHelp(for track: MultiTrackTrackConfiguration) -> String {
+        guard track.isEnabled else { return "Track disabled" }
+        return track.isMuted ? "Track muted" : "Track enabled"
+    }
+
+    private static func formattedTrimDB(_ decibels: Double) -> String {
+        let sign = decibels > 0 ? "+" : ""
+        return String(format: "%@%.1f dB", sign, decibels)
     }
 
     private var performTuningPane: some View {
@@ -103,5 +209,153 @@ struct PerformTabView: View {
     private var selectedTuneSongSummary: String? {
         guard let selectedIndex = viewModel.selectedTuneSongIndex else { return nil }
         return "\(selectedIndex + 1) / \(viewModel.tuneSongs.count) · \(viewModel.selectedTuneSongKeyTitle)"
+    }
+}
+
+private struct TrackMeterStripView: View {
+    let trackID: UUID
+    let channelCount: Int
+    let isMuted: Bool
+    @ObservedObject var meterStore: TrackMeterStore
+    let onClearClip: () -> Void
+
+    var body: some View {
+        let meter = meterStore.meterState(for: trackID, channelCount: channelCount)
+        HStack(spacing: 8) {
+            meterSlot(
+                label: "IN",
+                left: meter.inputLeft,
+                right: channelCount >= 2 ? (meter.inputRight ?? .init()) : nil,
+                dimmed: false
+            )
+
+            meterSlot(
+                label: "OUT",
+                left: meter.outputLeft,
+                right: channelCount >= 2 ? (meter.outputRight ?? .init()) : nil,
+                dimmed: isMuted
+            )
+
+            Button(action: onClearClip) {
+                Text("CLIP")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .padding(.horizontal, 5)
+                    .frame(height: 16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(meter.isClipped ? StudioTheme.danger : StudioTheme.control)
+                    )
+                    .foregroundStyle(meter.isClipped ? Color.white : StudioTheme.mutedText.opacity(0.6))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!meter.isClipped)
+            .help(meter.isClipped ? "Signal clipped (≥ 0 dBFS) — click to clear" : "Clip indicator")
+        }
+    }
+
+    private func meterSlot(
+        label: String,
+        left: TrackChannelMeterState,
+        right: TrackChannelMeterState?,
+        dimmed: Bool
+    ) -> some View {
+        HStack(spacing: 5) {
+            Text(label)
+                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                .foregroundStyle(StudioTheme.mutedText)
+                .frame(width: 22, alignment: .leading)
+
+            LevelMeterBarView(left: left, right: right)
+                .frame(maxWidth: .infinity)
+                .frame(height: right == nil ? 7 : 9)
+                .opacity(dimmed ? 0.4 : 1.0)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct LevelMeterBarView: View {
+    let left: TrackChannelMeterState
+    let right: TrackChannelMeterState?
+
+    private static let barGradient = Gradient(stops: [
+        .init(color: StudioTheme.success, location: 0.0),
+        .init(color: StudioTheme.success, location: 0.78),
+        .init(color: StudioTheme.warning, location: 0.88),
+        .init(color: StudioTheme.danger, location: 0.96),
+        .init(color: StudioTheme.danger, location: 1.0)
+    ])
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            if let right {
+                let gap: CGFloat = 1.5
+                let barHeight = max(2, (size.height - gap) / 2)
+                drawBar(
+                    in: &context,
+                    rect: CGRect(x: 0, y: 0, width: size.width, height: barHeight),
+                    channel: left
+                )
+                drawBar(
+                    in: &context,
+                    rect: CGRect(x: 0, y: barHeight + gap, width: size.width, height: barHeight),
+                    channel: right
+                )
+            } else {
+                drawBar(
+                    in: &context,
+                    rect: CGRect(origin: .zero, size: size),
+                    channel: left
+                )
+            }
+        }
+    }
+
+    private func drawBar(
+        in context: inout GraphicsContext,
+        rect: CGRect,
+        channel: TrackChannelMeterState
+    ) {
+        let cornerRadius = min(2, rect.height / 2)
+        let trackPath = Path(roundedRect: rect, cornerRadius: cornerRadius)
+        context.fill(trackPath, with: .color(Color.white.opacity(0.07)))
+
+        let levelWidth = rect.width * CGFloat(channel.normalizedLevel)
+        if levelWidth > 0.5 {
+            let fillRect = CGRect(x: rect.minX, y: rect.minY, width: levelWidth, height: rect.height)
+            context.drawLayer { layerContext in
+                layerContext.clip(to: trackPath)
+                layerContext.clip(to: Path(fillRect))
+                layerContext.fill(
+                    trackPath,
+                    with: .linearGradient(
+                        Self.barGradient,
+                        startPoint: CGPoint(x: rect.minX, y: rect.midY),
+                        endPoint: CGPoint(x: rect.maxX, y: rect.midY)
+                    )
+                )
+            }
+        }
+
+        let peakPosition = channel.normalizedPeakHold
+        if peakPosition > 0.01 {
+            let markerWidth: CGFloat = 2
+            let markerX = min(
+                max(rect.minX, rect.minX + rect.width * CGFloat(peakPosition) - markerWidth),
+                rect.maxX - markerWidth
+            )
+            let markerRect = CGRect(x: markerX, y: rect.minY, width: markerWidth, height: rect.height)
+            let markerColor: Color
+            if peakPosition >= 0.95 {
+                markerColor = StudioTheme.danger
+            } else if peakPosition >= 0.80 {
+                markerColor = StudioTheme.warning
+            } else {
+                markerColor = StudioTheme.success
+            }
+            context.fill(Path(markerRect), with: .color(markerColor))
+        }
     }
 }
