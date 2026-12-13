@@ -445,6 +445,7 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 						type: 'number',
 						id: 'deltaDB',
 						label: 'Trim Delta (dB)',
+						step: 0.5,
 						default: 1,
 						min: -12,
 						max: 12,
@@ -776,7 +777,7 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 
 	private updateVariableValues(force = false): void {
 		const tracks = this.state?.tracks ?? []
-		if (tracks.length !== this.publishedTrackVariableCount) {
+		if (this.state && tracks.length !== this.publishedTrackVariableCount) {
 			this.updateVariableDefinitions()
 			force = true
 		}
@@ -805,9 +806,15 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 			track_count: String(tracks.length),
 		}
 
-		for (let i = 0; i < tracks.length; i++) {
-			const track = tracks[i]
-			const n = i + 1
+		// Keep button bindings through a failed poll, but clear stale meter and mute values.
+		for (let n = 1; n <= this.publishedTrackVariableCount; n++) {
+			const track = tracks[n - 1]
+			if (!track) {
+				for (const suffix of ['name', 'input_db', 'output_db', 'trim_db', 'muted', 'clipped', 'signal']) {
+					values[`track_${n}_${suffix}`] = ''
+				}
+				continue
+			}
 			values[`track_${n}_name`] = track.name
 			values[`track_${n}_input_db`] = formatMeterDB(track.inputPeakDB)
 			values[`track_${n}_output_db`] = formatMeterDB(track.outputPeakDB)

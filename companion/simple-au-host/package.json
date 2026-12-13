@@ -5,6 +5,7 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
+    "test": "npm run build && node --experimental-test-module-mocks --test test/*.test.mjs",
     "build": "rimraf dist && tsc -p tsconfig.build.json",
     "package": "npm run build && companion-module-build && cp pkg.tgz simple-au-host-1.6.0-rc.2.tgz"
   },

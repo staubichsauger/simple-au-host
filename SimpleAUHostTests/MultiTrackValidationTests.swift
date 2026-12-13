@@ -566,3 +566,25 @@ final class MomentaryLoudnessTests: XCTestCase {
         }
     }
 }
+
+final class TrackMeterTimingTests: XCTestCase {
+    func testPeakHoldDecaysOnlyAfterExpiry() {
+        var meter = TrackChannelMeterState()
+        meter.update(withLinearPeak: 1, deltaTime: 0)
+        meter.update(withLinearPeak: 0, deltaTime: 1.15)
+        XCTAssertEqual(meter.peakHoldDB, 0, accuracy: 0.001)
+        meter.update(withLinearPeak: 0, deltaTime: 0.1)
+        XCTAssertEqual(meter.peakHoldDB, -1, accuracy: 0.001)
+        meter.update(withLinearPeak: 0, deltaTime: 0.1)
+        XCTAssertEqual(meter.peakHoldDB, -3, accuracy: 0.001)
+    }
+
+    func testHighFrequencyWeightingAndNonFiniteRecovery() throws {
+        let meter = MomentaryLoudness(sampleRate: 48_000)
+        let invalid: [Float] = [.nan, .infinity, -.infinity]
+        meter.process(invalid, nil, count: invalid.count)
+        let tone = (0..<24_000).map { Float(0.1 * sin(2 * Double.pi * 10_000 * Double($0) / 48_000)) }
+        meter.process(tone, nil, count: tone.count)
+        XCTAssertEqual(try XCTUnwrap(meter.value), -19.7, accuracy: 0.1)
+    }
+}

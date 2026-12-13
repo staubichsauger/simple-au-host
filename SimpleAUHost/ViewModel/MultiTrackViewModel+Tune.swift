@@ -16,10 +16,6 @@ extension MultiTrackViewModel {
             }
     }
 
-    var performTracks: [MultiTrackTrackConfiguration] {
-        tracks.filter(trackHasConfiguredTuneInsert)
-    }
-
     var stagedTuneKeyTitle: String {
         tuneState.stagedKey.title
     }

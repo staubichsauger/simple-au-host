@@ -26,6 +26,7 @@ Use `track_count` and per-track variables such as `track_1_name`, `track_1_input
 cd companion/simple-au-host
 npm install
 npm run build
+npm test  # Uses Node 22.3+ experimental module mocks
 ```
 
 *Waves and Waves Tune Real-Time are trademarks of Waves Audio Ltd. SimpleAUHost and this Companion module are independent projects and are not affiliated with, sponsored by, or endorsed by Waves Audio Ltd.*

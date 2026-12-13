@@ -223,3 +223,53 @@ final class CompanionControlParserTests: XCTestCase {
         XCTAssertEqual(viewModel.companionControlHTTPResponse(for: ambiguousNameRequest).statusCode, 400)
     }
 }
+
+@MainActor
+final class CompanionTrackActionTests: XCTestCase {
+    private func post(_ action: String, _ body: String, to model: MultiTrackViewModel) -> Int {
+        let request = CompanionControlHTTPRequest(
+            method: "POST",
+            path: "/api/v1/actions/track/\(action)",
+            headers: ["host": "127.0.0.1:52719", "content-type": "application/json"],
+            body: Data(body.utf8)
+        )
+        return model.companionControlHTTPResponse(for: request).statusCode
+    }
+
+    private func makeModel() -> MultiTrackViewModel {
+        let suite = "SimpleAUHostTests.TrackActions.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let model = MultiTrackViewModel(userDefaults: defaults)
+        model.companionControlServer.stop()
+        model.tracks = ["First", "Second"].map { MultiTrackTrackConfiguration(name: $0, layout: .mono) }
+        return model
+    }
+
+    func testAbsoluteTrimByIDAndMissingGain() {
+        let model = makeModel()
+        let identifier = model.tracks[1].id.uuidString
+        for gain in [25.0, -25.0, 0.5] {
+            let body = #"{"trackId":"\#(identifier)","trimDB":\#(gain)}"#
+            XCTAssertEqual(post("trim", body, to: model), 200)
+            XCTAssertEqual(model.tracks[1].inputTrimDB, min(12, max(-12, gain)))
+        }
+        XCTAssertEqual(post("trim", #"{"trackIndex":2}"#, to: model), 400)
+        XCTAssertEqual(model.tracks.map(\.inputTrimDB), [0, 0.5])
+    }
+
+    func testClearAllClipSelectors() {
+        let model = makeModel()
+        for body in ["", "{}", #"{"trackIndex":0}"#] {
+            model.meterStore.ingest(model.tracks.map {
+                RawTrackMeterSample(trackID: $0.id, channelCount: 1, inputPeakLeft: 1, inputPeakRight: nil,
+                                    outputPeakLeft: 1, outputPeakRight: nil, inputClipped: true, outputClipped: true)
+            })
+            XCTAssertEqual(model.meterStore.metersByTrackID.values.filter(\.isClipped).count, 2)
+            XCTAssertEqual(post("clear-clip", body, to: model), 200)
+            for track in model.tracks {
+                XCTAssertEqual(model.meterStore.metersByTrackID[track.id]?.isClipped, false)
+            }
+        }
+    }
+}

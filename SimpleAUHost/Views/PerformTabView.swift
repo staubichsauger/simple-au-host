@@ -166,7 +166,7 @@ struct PerformTabView: View {
 private struct TrimField: View {
     let value: Double
     let setValue: (Double) -> Void
-    @State private var origin: Double?
+    @GestureState private var origin: Double?
     @State private var draft = ""
     @State private var editing = false
     @FocusState private var focused: Bool
@@ -200,12 +200,13 @@ private struct TrimField: View {
         .background(StudioTheme.control, in: RoundedRectangle(cornerRadius: 4))
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 3)
+            .updating($origin) { _, start, _ in
+                if start == nil { start = value }
+            }
             .onChanged { drag in
-                if origin == nil { origin = value }
                 let steps = (-drag.translation.height / 4).rounded()
                 setValue((origin ?? value) + steps * MultiTrackTrackConfiguration.inputTrimStepDB)
-            }
-            .onEnded { _ in origin = nil }, including: editing ? .subviews : .all)
+            }, including: editing ? .subviews : .all)
         .onTapGesture {
             guard !editing else { return }
             draft = String(format: "%.1f", value)
@@ -231,7 +232,9 @@ private struct LoudnessReadout: View {
         Text(level.map { String(format: "%.1f LUFS", $0) } ?? "— LUFS")
             .font(.system(size: 11, weight: .medium, design: .monospaced))
             .foregroundStyle(StudioTheme.secondaryText)
-            .frame(width: 76, alignment: .trailing)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(width: 80, alignment: .trailing)
             .help("Momentary output loudness (400 ms, after mute)")
     }
 }

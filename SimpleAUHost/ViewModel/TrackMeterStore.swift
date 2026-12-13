@@ -50,7 +50,7 @@ struct TrackChannelMeterState: Equatable {
             } else {
                 let overflowTime = clampedDelta - peakHoldRemainingSeconds
                 peakHoldRemainingSeconds = 0
-                let decayFactor = Float(pow(10.0, (-Self.peakHoldReleaseDBPerSecond * max(overflowTime, clampedDelta)) / 20.0))
+                let decayFactor = Float(pow(10.0, (-Self.peakHoldReleaseDBPerSecond * overflowTime) / 20.0))
                 let decayed = peakHoldLinear * decayFactor
                 peakHoldLinear = max(levelLinear, decayed < Self.linearSilenceThreshold ? 0 : decayed)
             }
