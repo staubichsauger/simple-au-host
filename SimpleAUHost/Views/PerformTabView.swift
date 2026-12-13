@@ -6,15 +6,17 @@ struct PerformTabView: View {
 
     var body: some View {
         HSplitView {
-            performTrackBoard
-                .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            GeometryReader { pane in
+                performTrackBoard(width: pane.size.width)
+            }
+            .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             performTuningPane
                 .frame(minWidth: 460, idealWidth: 560, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
-    private var performTrackBoard: some View {
+    private func performTrackBoard(width: CGFloat) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 StudioSection("Tracks") {
@@ -30,7 +32,7 @@ struct PerformTabView: View {
                     } else {
                         VStack(spacing: 0) {
                             ForEach(viewModel.tracks) { track in
-                                performTrackRow(track)
+                                performTrackRow(track, paneWidth: width)
                             }
                         }
                     }
@@ -45,7 +47,7 @@ struct PerformTabView: View {
         .background(StudioTheme.background)
     }
 
-    private func performTrackRow(_ track: MultiTrackTrackConfiguration) -> some View {
+    private func performTrackRow(_ track: MultiTrackTrackConfiguration, paneWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 StatusDot(color: trackStatusDotColor(for: track), size: 6)
@@ -73,8 +75,11 @@ struct PerformTabView: View {
                 muteButton(for: track)
 
                 if viewModel.trackHasConfiguredTuneInsert(track) {
-                    ViewThatFits(in: .horizontal) {
+                    // Select one picker from the pane width instead of measuring both on every update.
+                    let availableWidth = paneWidth - (track.latencyClass == .broadcast ? 88 : 0)
+                    if availableWidth >= 600 {
                         speedPicker(for: track).pickerStyle(.segmented).fixedSize()
+                    } else {
                         speedPicker(for: track).pickerStyle(.menu).frame(width: 92)
                     }
                 }
@@ -253,12 +258,15 @@ private struct LoudnessReadout: View {
 
     var body: some View {
         let level = meterStore.displayedLUFS(for: trackID)
-        Text(level.map { String(format: "%.1f LUFS", $0) } ?? "— LUFS")
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
-            .foregroundStyle(StudioTheme.secondaryText)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .frame(width: 80, alignment: .trailing)
+        // A live value must never participate in sizing the split pane or its pickers.
+        Color.clear
+            .frame(width: 80, height: 16)
+            .overlay(alignment: .trailing) {
+                Text(level.map { String(format: "%.1f LUFS", $0) } ?? "— LUFS")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(StudioTheme.secondaryText)
+                    .fixedSize()
+            }
             .help("Momentary output loudness (400 ms, after mute)")
     }
 }
