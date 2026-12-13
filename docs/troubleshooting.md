@@ -50,7 +50,9 @@ To switch to a different interface instead:
 - Reconnect or power-cycle the interface, then rescan again.
 
 ### No sound
-Strip the setup back to a bare route first:
+Check **Perform** first. If **IN** moves but **OUT** stays silent, check **MUTE** and the plugin chain. If both meters move, check the selected hardware output and interface mixer.
+
+To isolate a routing problem:
 
 1. Stop the engine.
 2. Enable **one track only** and set its inserts to **None** (or remove them).
@@ -58,6 +60,10 @@ Strip the setup back to a bare route first:
 4. Start the engine and test at a low level.
 
 Once clean audio passes, add plugins back one by one. Also check plugin bypass states, interface mixer routing, macOS volume levels, and cables.
+
+### No LUFS reading
+
+Only **Broadcast/Post** tracks show LUFS in **Perform**. Start the engine and check that **OUT** has signal and **MUTE** is off. Allow at least 400 ms for the first reading. A dash during silence is normal.
 
 ### Feedback or unexpectedly loud audio
 **Stop the engine immediately** and turn down your physical outputs. Check for:

@@ -7,7 +7,9 @@ SimpleAUHost is built for recurring live events—like church services, livestre
 - **Audio engineers** configure the interface, routing, plugin chains, per-track latency, and Stream Deck layout once.
 - **Show operators** open a prepared show (or protected template), build the setlist, and run live tuning—without touching routing or opening a single plugin window.
 
-![SimpleAUHost Perform view showing tuner tracks, saved shows, centralized key controls, and an editable setlist](docs/images/perform.jpg)
+![Perform with four vocal tracks and two stereo broadcast tracks](docs/images/perform.png)
+
+*Example layout with simulated meter readings.*
 
 ---
 
@@ -60,6 +62,10 @@ SimpleAUHost lets you pick a latency class for each track:
 
 ![SimpleAUHost Setup view showing hardware buffer and per-class internal buffer sizes](docs/images/latency-setup.jpg)
 
+### Live track controls
+
+[Perform](docs/user-guide.md#track-controls-and-meters) shows every track. Drag **TRIM** up or down beside the input meter, or click to type a gain in dB. Compare input and output peaks, clear clip indicators, and mute individual outputs. **Broadcast/Post** tracks also show momentary LUFS in the header alongside the track controls.
+
 ### Centralized live tuning & setlists
 
 Manage vocal tuning for every track from one clean **Perform** view—no plugin windows, no scene workarounds:
@@ -82,7 +88,7 @@ Turn on **Open as template** for a trusted master show: operators get the exact 
 
 ### Bitfocus Companion & Stream Deck
 
-SimpleAUHost runs a built-in local API (`http://127.0.0.1:52719`) and ships with a dedicated **Bitfocus Companion** module. Control tune on/off, key staging, Panic, and next/previous song straight from a Stream Deck, with live feedback and variables mirroring the app.
+SimpleAUHost runs a built-in local API (`http://127.0.0.1:52719`) and ships with a dedicated **Bitfocus Companion** module. Adjust input trim, mute tracks, and clear clip indicators. Control tune on/off, key staging, Panic, and next/previous song straight from a Stream Deck, with live feedback and variables mirroring the app.
 
 Download the matching `SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz` from the [releases page](https://github.com/staubichsauger/simple-au-host/releases/latest) and follow the [Companion guide](docs/companion.md).
 

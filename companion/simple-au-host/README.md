@@ -1,14 +1,20 @@
 # SimpleAUHost Companion Module
 
-Stream Deck and Bitfocus Companion control for SimpleAUHost's live tuning and setlist workflow.
+Stream Deck and Bitfocus Companion control for SimpleAUHost's track controls, live tuning, and setlist.
 
 For installation, a suggested Stream Deck layout, operating workflow, HTTP API reference, and troubleshooting, see the **[Bitfocus Companion & Stream Deck Guide](../../docs/companion.md)**.
 
 ## How it works
 
-The module connects to SimpleAUHost's local HTTP API (`http://127.0.0.1:52719`) on the same Mac. Every action updates the same tuning state, setlist, and supported tuning plugins (**Waves Tune Real-Time** and **Simple Live Tune**) shown in the app's **Perform** tab—without talking to Audio Units directly or requiring scene-per-song workarounds.
+The module connects to SimpleAUHost's local HTTP API (`http://127.0.0.1:52719`) on the same Mac. Track controls work without a tuning plugin. Live tuning actions control **Waves Tune Real-Time** and **Simple Live Tune** through the app.
 
-## Capabilities
+## Track controls
+
+Track numbers start at 1 in **Perform** order. Pair **Toggle Track Mute** with **Track Muted** feedback, use **Nudge Track Input Trim** to adjust gain, and use **Clear Track Clip Indicator** to clear one track or all tracks (0). **Set Track Mute** also supports explicit mute and unmute. **Track Signal Present** and **Track Clipping** provide level warnings.
+
+Use `track_count` and per-track variables such as `track_1_name`, `track_1_input_db`, `track_1_output_db`, `track_1_trim_db`, `track_1_muted`, `track_1_clipped`, and `track_1_signal`. Peak levels are in dBFS. Broadcast LUFS appears only in Perform.
+
+## Tuning and setlist controls
 
 - **Actions:** Tune on/off, tune toggle, set note letter, set accidental, set scale mode, stage root + scale, apply staged key, key panic, next song, previous song.
 - **Feedbacks:** Tune enabled, engine running, staged key differs from applied key, staged note letter / accidental / scale mode, active key, previous song key, next song key.

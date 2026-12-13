@@ -1,19 +1,19 @@
 # Bitfocus Companion & Stream Deck
 
-Control SimpleAUHost's live tuning and setlist directly from a Stream Deck using the included **Bitfocus Companion** module. Companion mirrors the exact same state shown in **Perform**—it talks to SimpleAUHost's local API rather than directly to plugins.
+Use a Stream Deck to mute outputs, adjust input trim, clear clip indicators, control tuning, and step through the setlist. The **Bitfocus Companion** module connects to SimpleAUHost’s local API. Track controls work with or without a tuner.
 
 ## What you need
 
 - **SimpleAUHost** running on the same Mac as Companion
 - **Bitfocus Companion 4.x** (with module package import)
 - The matching **`SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz`** from the same GitHub release as your app
-- At least one enabled track with a recognized tuner plugin (**Waves Tune Real-Time** or **Simple Live Tune**) for actions to affect live audio
+- At least one enabled track with a recognized tuner plugin (**Waves Tune Real-Time** or **Simple Live Tune**) for live tuning actions only
 
 ---
 
 ## 1. Install the module
 
-1. Download `SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz` from the **[latest GitHub release](https://github.com/staubichsauger/simple-au-host/releases/latest)**. *(Keep it as a `.tgz` file—do not unzip it.)*
+1. Download `SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz` from the **[GitHub release matching your app](https://github.com/staubichsauger/simple-au-host/releases)**. *(Keep it as a `.tgz` file—do not unzip it.)*
 2. In Companion, open the **Modules** page and click **Import module package**. *(See the [Companion module docs](https://companion.free/user-guide/v4.2/config/modules/) if your version places this control elsewhere.)*
 3. Select the downloaded `.tgz` file.
 4. Add a new **SimpleAUHost** connection with:
@@ -59,8 +59,14 @@ Companion changes stay in sync with the app—press `⌘S` in SimpleAUHost if yo
 
 ### Actions
 
+Track numbers follow the order in **Perform**, starting at 1. Check your button assignments after loading a different show. For example, assign **Toggle Track Mute** and **Track Muted** feedback to the same track so the button lights when its output is muted.
+
 | Action | What it does |
 | --- | --- |
+| **Set Track Mute** | Choose Mute, Unmute, or Toggle for the selected output. |
+| **Toggle Track Mute** | Switch the selected output between muted and unmuted. |
+| **Nudge Track Input Trim** | Add a signed amount in dB. Use two buttons with −0.5 and +0.5 for fine adjustment. Trim stays within ±12 dB. |
+| **Clear Track Clip Indicator** | Clear one track’s latched warning. Choose 0 to clear all tracks. |
 | **Set Tune On/Off** | Enables or bypasses all recognized tuning plugins. |
 | **Toggle Tune On/Off** | Flips the current global tune state. |
 | **Set Staged Key** | Stages a full root + scale without applying it yet. |
@@ -76,6 +82,9 @@ Companion changes stay in sync with the app—press `⌘S` in SimpleAUHost if yo
 
 Use feedbacks to style buttons from SimpleAUHost's real state instead of guessing:
 
+- **Track Signal Present** lights when the input or output peak exceeds −50 dBFS.
+- **Track Clipping** stays active until the clip indicator is cleared.
+- **Track Muted** follows the output mute switch.
 - **Tune enabled**
 - **Engine running**
 - **Staged key differs from applied key**
@@ -85,8 +94,15 @@ Use feedbacks to style buttons from SimpleAUHost's real state instead of guessin
 
 ### Variables
 
+Replace `1` in the track examples with the track number. The level variables report peaks in dBFS. Momentary LUFS is available only in [Perform](user-guide.md#broadcast-loudness).
+
 | Variable | Value |
 | --- | --- |
+| `$(simpleauhost:track_count)` | Number of tracks in the show |
+| `$(simpleauhost:track_1_name)` | Track name |
+| `$(simpleauhost:track_1_input_db)` / `$(simpleauhost:track_1_output_db)` | Input and output peaks in dBFS |
+| `$(simpleauhost:track_1_trim_db)` | Input trim in dB |
+| `$(simpleauhost:track_1_muted)` / `$(simpleauhost:track_1_clipped)` / `$(simpleauhost:track_1_signal)` | Mute, latched clip, and signal flags (`true` or `false`) |
 | `$(simpleauhost:session_name)` | Current show name (includes the unsaved marker if modified) |
 | `$(simpleauhost:status_message)` | Latest app status message |
 | `$(simpleauhost:engine_running)` | Whether the audio engine is running |
@@ -115,7 +131,7 @@ Custom scripts and other control surfaces on the same Mac can talk directly to `
 | --- | --- | --- |
 | `GET` | `/health` | Basic health check |
 | `GET` | `/api/v1/health` | Versioned health check |
-| `GET` | `/api/v1/state` | Full engine, tuning, and setlist state |
+| `GET` | `/api/v1/state` | Engine, tuning, setlist, and `tracks` with IDs, trim, mute, per-channel peaks, signal and clip flags |
 
 ### Action endpoints
 
@@ -123,6 +139,9 @@ All `POST` requests must include `Content-Type: application/json`, even when the
 
 | Method | Path | JSON body |
 | --- | --- | --- |
+| `POST` | `/api/v1/actions/track/mute` | `{"trackIndex":1,"muted":true}` or `{"trackIndex":1,"toggle":true}` |
+| `POST` | `/api/v1/actions/track/trim` | `{"trackIndex":1,"trimDB":-3}` sets gain. `{"trackIndex":1,"deltaDB":0.5}` increases it by 0.5 dB. |
+| `POST` | `/api/v1/actions/track/clear-clip` | `{"trackIndex":1}` for one track or `{}` for all tracks |
 | `POST` | `/api/v1/actions/tune/enabled` | `{"enabled":true}` |
 | `POST` | `/api/v1/actions/tune/toggle-enabled` | `{}` |
 | `POST` | `/api/v1/actions/tune/staged-key` | `{"root":"c#","scaleMode":"major"}` |
@@ -132,6 +151,8 @@ All `POST` requests must include `Content-Type: application/json`, even when the
 | `POST` | `/api/v1/actions/tune/apply` | `{}` |
 | `POST` | `/api/v1/actions/tune/panic` | `{}` |
 | `POST` | `/api/v1/actions/tune/step-song` | `{"direction":1}` or `{"direction":-1}` |
+
+For track actions, use a 1-based `trackIndex`, a unique `trackName`, or a `trackId` copied from the track’s `id` in the state response.
 
 - **Valid roots:** `c`, `c#`, `db`, `d`, `d#`, `eb`, `e`, `f`, `f#`, `gb`, `g`, `g#`, `ab`, `a`, `a#`, `bb`, `b`
 - **Valid scale modes:** `chromatic`, `major`, `minor`
