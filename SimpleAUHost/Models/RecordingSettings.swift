@@ -39,6 +39,7 @@ struct RecordingSettings: Codable, Equatable, Sendable {
 
     func outputRate(inputRate: Int) -> Int {
         if sampleRate != 0 { return sampleRate }
+        if inputRate == 32000 { return 32000 }
         return [44100, 88200, 176400].contains(inputRate) ? 44100 : 48000
     }
 

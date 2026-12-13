@@ -136,16 +136,23 @@ private final class MP3Writer {
     private static let block = 4096
     private var left = [Float](repeating: 0, count: block)
     private var right = [Float](repeating: 0, count: block)
-    // LAME requires 1.25 * sample count + 7200 bytes.
-    private var bytes = [UInt8](repeating: 0, count: 16384)
+    private var bytes: [UInt8]
 
     init(track: MultiTrackTrackConfiguration, rate: Int, settings: RecordingSettings, url: URL) throws {
         route = try RecordingRoute(track: track, rate: rate)
         guard let handle = lame_init() else { throw AudioHostError("Cannot initialize LAME.") }
         do {
             try settings.configure(handle, channels: track.channelCount, inputRate: rate)
-            try Data().write(to: url, options: .withoutOverwriting)
-            file = try FileHandle(forWritingTo: url)
+            // LAME's 1.25 × frames + 7200 bound must cover upsampling too.
+            let outputFrames = (Self.block * Int(lame_get_out_samplerate(handle)) + rate - 1) / rate
+            bytes = [UInt8](repeating: 0, count: (max(Self.block, outputFrames) * 5 + 3) / 4 + 7200)
+            let descriptor = try url.withUnsafeFileSystemRepresentation { path in
+                guard let path else { throw CocoaError(.fileWriteInvalidFileName) }
+                let descriptor = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o644))
+                guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                return descriptor
+            }
+            file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
             encoder = handle
         } catch {
             lame_close(handle)
@@ -155,15 +162,23 @@ private final class MP3Writer {
 
     deinit { lame_close(encoder) }
 
+    private static func readPCM(from ring: FloatRingBuffer, into samples: inout [Float], count: Int) {
+        _ = ring.read(into: &samples, count: UInt32(count))
+        // LAME rejects an entire block for one NaN or infinity. Repair only the worker's copy.
+        for index in 0..<count where !samples[index].isFinite {
+            samples[index] = 0
+        }
+    }
+
     func drain() throws {
         // Snapshot the shared readable prefix so a slow encoder cannot starve the next track.
         let rings = route.rings
         var remaining = Int(rings.map { $0.availableRead() }.min() ?? 0)
         while remaining > 0 {
             let count = min(Self.block, remaining)
-            _ = rings[0].read(into: &left, count: UInt32(count))
+            Self.readPCM(from: rings[0], into: &left, count: count)
             if rings.count == 2 {
-                _ = rings[1].read(into: &right, count: UInt32(count))
+                Self.readPCM(from: rings[1], into: &right, count: count)
             }
             let capacity = Int32(bytes.count)
             let size = lame_encode_buffer_ieee_float(encoder, left, right, Int32(count), &bytes, capacity)
@@ -230,22 +245,9 @@ final class MP3Recorder: @unchecked Sendable {
             defer { workerLifetime.leave() }
             let failure: String?
             do {
-                let folder = try SAHManagedSessionStore.createRecordingDirectory(rootDirectoryURL: root, destination: settings.directory)
-                let writers = try armed.enumerated().map { index, track in
-                    let name = String(track.name.prefix(48)).components(separatedBy: CharacterSet(charactersIn: "/:").union(.controlCharacters)).joined(separator: "-")
-                    let filename = String(format: "%02d - ", index + 1) + name + " (\(track.recordingSource.rawValue)).mp3"
-                    return try MP3Writer(
-                        track: track, rate: Int(sampleRate.rounded()), settings: settings.resolved(for: track),
-                        url: folder.appendingPathComponent(filename)
-                    )
-                }
-                input.install(writers.map(\.route).filter { $0.source == .preFX })
-                output.install(writers.map(\.route).filter { $0.source == .postFX })
-                // Publish both taps together. A stop during preparation wins.
-                if state.compareExchange(expected: Self.preparing, desired: Self.capturing) {
-                    DispatchQueue.main.async { started(folder) }
-                }
-                failure = record(writers, scheduling: settings.scheduling)
+                failure = try prepareAndRecord(
+                    tracks: armed, rate: Int(sampleRate.rounded()), settings: settings, root: root, started: started
+                )
             } catch {
                 failure = error.localizedDescription
             }
@@ -255,6 +257,67 @@ final class MP3Recorder: @unchecked Sendable {
         worker.name = "SimpleAUHost.MP3Recorder"
         worker.qualityOfService = settings.scheduling == .utility ? .utility : .background
         worker.start()
+    }
+
+    static func recordingFilename(for track: MultiTrackTrackConfiguration, number: Int) -> String {
+        // Leave room for the index and suffix on volumes with a 255-byte component limit.
+        // Keep composed characters intact and exclude separators invalid on external drives.
+        let invalid = CharacterSet(charactersIn: #"/:\?*<>"|"#).union(.controlCharacters)
+        var name = ""
+        for character in track.name.prefix(48) {
+            let replace = character.unicodeScalars.contains { scalar in
+                // Preserve script joining controls and emoji tag sequences.
+                switch scalar.value {
+                case 0x200C, 0x200D, 0xE0020...0xE007F: return false
+                default: return invalid.contains(scalar)
+                }
+            }
+            let safe: Character = replace ? "-" : character
+            guard name.utf8.count + safe.utf8.count <= 200 else { break }
+            name.append(safe)
+        }
+        let prefix = String(format: "%02ld - ", number)
+        return prefix + (name.isEmpty ? "Track" : name) + " (\(track.recordingSource.rawValue)).mp3"
+    }
+
+    private func prepareAndRecord(
+        tracks: [MultiTrackTrackConfiguration],
+        rate: Int,
+        settings: RecordingSettings,
+        root: URL?,
+        started: @escaping @MainActor @Sendable (URL) -> Void
+    ) throws -> String? {
+        guard state.load() == Self.preparing else { return nil }
+        let folder = try SAHManagedSessionStore.createRecordingDirectory(rootDirectoryURL: root, destination: settings.directory)
+        var created: [URL] = []
+        var published = false
+        defer {
+            // Roll back only our own empty files. Never remove a take once audio can reach it.
+            if !published {
+                for url in created {
+                    url.withUnsafeFileSystemRepresentation { if let path = $0 { unlink(path) } }
+                }
+                folder.withUnsafeFileSystemRepresentation { if let path = $0 { rmdir(path) } }
+            }
+        }
+        var writers: [MP3Writer] = []
+        for (index, track) in tracks.enumerated() {
+            guard state.load() == Self.preparing else { return nil }
+            let filename = Self.recordingFilename(for: track, number: index + 1)
+            let url = folder.appendingPathComponent(filename)
+            writers.append(try MP3Writer(track: track, rate: rate, settings: settings.resolved(for: track), url: url))
+            created.append(url)
+        }
+        input.install(writers.map(\.route).filter { $0.source == .preFX })
+        output.install(writers.map(\.route).filter { $0.source == .postFX })
+        guard state.compareExchange(expected: Self.preparing, desired: Self.capturing) else {
+            input.retire()
+            output.retire()
+            return nil
+        }
+        published = true
+        DispatchQueue.main.async { started(folder) }
+        return record(writers, scheduling: settings.scheduling)
     }
 
     func stop() {

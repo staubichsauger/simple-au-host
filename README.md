@@ -90,7 +90,7 @@ Turn on **Open as template** for a trusted master show: operators get the exact 
 
 - **CBR** uses a fixed bitrate. **ABR** targets an average bitrate. **VBR** uses a quality target from 0 (highest) to 9 (smallest). Algorithm quality controls encoding effort separately.
 - **Rack → MP3** follows Setup by default. Choose a bitrate to override one track. In ABR mode this changes the average target. In VBR mode that track switches to CBR. Overrides are saved with the show.
-- Recording gain, filters, channel mode and sample rate affect the MP3 files only. Mono tracks stay mono. Automatic sample rate uses 44.1 kHz for 44.1, 88.2 and 176.4 kHz inputs and 48 kHz otherwise. LAME rounds custom filter cutoffs to its available frequency bands.
+- Recording gain, filters, channel mode and sample rate affect the MP3 files only. Mono tracks stay mono. Automatic sample rate preserves 32, 44.1 and 48 kHz inputs. It uses 44.1 kHz for 88.2 and 176.4 kHz inputs and 48 kHz for other rates. LAME rounds custom filter cutoffs to its available frequency bands.
 - Settings are locked during a take. You can change them between takes while the audio engine runs.
 
 With adaptive scheduling the MP3 encoder uses Background QoS to favor efficiency cores on Apple silicon. macOS chooses the actual cores. If any recording buffer exceeds 50% capacity, the encoder switches to Utility QoS until all buffers are at or below 25%. Live audio priorities stay unchanged.
