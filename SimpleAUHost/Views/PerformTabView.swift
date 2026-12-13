@@ -81,9 +81,11 @@ struct PerformTabView: View {
             }
 
             HStack(spacing: 8) {
-                TrimField(value: track.inputTrimDB) {
-                    viewModel.setTrackInputTrimDB($0, for: track.id)
-                }
+                TrimField(
+                    value: track.inputTrimDB,
+                    preview: { viewModel.previewTrackInputTrimDB($0, for: track.id) },
+                    setValue: { viewModel.setTrackInputTrimDB($0, for: track.id) }
+                )
                 TrackMeterStripView(
                     trackID: track.id,
                     channelCount: track.channelCount,
@@ -165,7 +167,9 @@ struct PerformTabView: View {
 
 private struct TrimField: View {
     let value: Double
+    let preview: (Double) -> Void
     let setValue: (Double) -> Void
+    @State private var draggedValue: Double?
     @GestureState private var origin: Double?
     @State private var draft = ""
     @State private var editing = false
@@ -186,8 +190,8 @@ private struct TrimField: View {
                             if !active && editing { commit() }
                         }
                 } else {
-                    Text(String(format: "%.1f", value))
-                        .foregroundStyle(value == 0 ? StudioTheme.secondaryText : StudioTheme.accent)
+                    Text(String(format: "%.1f", draggedValue ?? value))
+                        .foregroundStyle((draggedValue ?? value) == 0 ? StudioTheme.secondaryText : StudioTheme.accent)
                 }
             }
             .frame(width: 36, alignment: .trailing)
@@ -199,14 +203,28 @@ private struct TrimField: View {
         .frame(height: 21)
         .background(StudioTheme.control, in: RoundedRectangle(cornerRadius: 4))
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 3)
+        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .updating($origin) { _, start, _ in
                 if start == nil { start = value }
             }
             .onChanged { drag in
-                let steps = (-drag.translation.height / 4).rounded()
-                setValue((origin ?? value) + steps * MultiTrackTrackConfiguration.inputTrimStepDB)
+                let gain = MultiTrackTrackConfiguration.draggedTrimDB(
+                    from: origin ?? value, verticalTranslation: drag.translation.height
+                )
+                guard gain != (draggedValue ?? value) else { return }
+                // Update only this field and the engine while scrubbing.
+                draggedValue = gain
+                preview(gain)
+            }
+            .onEnded { _ in
+                guard let draggedValue else { return }
+                self.draggedValue = nil
+                setValue(draggedValue)
             }, including: editing ? .subviews : .all)
+        .onChange(of: origin) { _, start in
+            if start == nil { cancelPreview() }
+        }
+        .onDisappear { cancelPreview() }
         .onTapGesture {
             guard !editing else { return }
             draft = String(format: "%.1f", value)
@@ -214,6 +232,12 @@ private struct TrimField: View {
         }
         .contextMenu { Button("Reset Trim to 0 dB") { setValue(0) } }
         .help("Drag up or down to adjust input trim, or click to type (±12 dB).")
+    }
+
+    private func cancelPreview() {
+        guard draggedValue != nil else { return }
+        draggedValue = nil
+        preview(value)
     }
 
     private func commit() {
@@ -225,10 +249,10 @@ private struct TrimField: View {
 
 private struct LoudnessReadout: View {
     let trackID: UUID
-    @ObservedObject var meterStore: TrackMeterStore
+    let meterStore: TrackMeterStore
 
     var body: some View {
-        let level = meterStore.metersByTrackID[trackID]?.momentaryLUFS
+        let level = meterStore.displayedLUFS(for: trackID)
         Text(level.map { String(format: "%.1f LUFS", $0) } ?? "— LUFS")
             .font(.system(size: 11, weight: .medium, design: .monospaced))
             .foregroundStyle(StudioTheme.secondaryText)
@@ -243,7 +267,7 @@ private struct TrackMeterStripView: View {
     let trackID: UUID
     let channelCount: Int
     let isMuted: Bool
-    @ObservedObject var meterStore: TrackMeterStore
+    let meterStore: TrackMeterStore
     let onClearClip: () -> Void
 
     var body: some View {
@@ -352,18 +376,16 @@ private struct LevelMeterBarView: View {
         let levelWidth = rect.width * CGFloat(channel.normalizedLevel)
         if levelWidth > 0.5 {
             let fillRect = CGRect(x: rect.minX, y: rect.minY, width: levelWidth, height: rect.height)
-            context.drawLayer { layerContext in
-                layerContext.clip(to: trackPath)
-                layerContext.clip(to: Path(fillRect))
-                layerContext.fill(
-                    trackPath,
-                    with: .linearGradient(
-                        Self.barGradient,
-                        startPoint: CGPoint(x: rect.minX, y: rect.midY),
-                        endPoint: CGPoint(x: rect.maxX, y: rect.midY)
-                    )
+            var fillContext = context
+            fillContext.clip(to: trackPath)
+            fillContext.fill(
+                Path(fillRect),
+                with: .linearGradient(
+                    Self.barGradient,
+                    startPoint: CGPoint(x: rect.minX, y: rect.midY),
+                    endPoint: CGPoint(x: rect.maxX, y: rect.midY)
                 )
-            }
+            )
         }
 
         let peakPosition = channel.normalizedPeakHold

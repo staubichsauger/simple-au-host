@@ -7,7 +7,7 @@ extension MultiTrackViewModel {
             .reduce(into: 0) { count, track in
                 for insert in track.plugins {
                     guard let pluginID = insert.pluginID,
-                          let plugin = plugins.first(where: { $0.id == pluginID }),
+                          let plugin = pluginsByID[pluginID],
                           isTunerPlugin(plugin) else {
                         continue
                     }
@@ -372,7 +372,7 @@ extension MultiTrackViewModel {
 
         for insert in track.plugins {
             guard let pluginID = insert.pluginID,
-                  let plugin = plugins.first(where: { $0.id == pluginID }) else {
+                  let plugin = pluginsByID[pluginID] else {
                 continue
             }
 
@@ -400,7 +400,7 @@ extension MultiTrackViewModel {
     func trackHasConfiguredTuneInsert(_ track: MultiTrackTrackConfiguration) -> Bool {
         track.plugins.contains { insert in
             guard let pluginID = insert.pluginID,
-                  let plugin = plugins.first(where: { $0.id == pluginID }) else {
+                  let plugin = pluginsByID[pluginID] else {
                 return false
             }
             return isTunerPlugin(plugin)

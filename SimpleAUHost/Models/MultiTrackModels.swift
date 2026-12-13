@@ -140,6 +140,11 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
     static let inputTrimDBRange: ClosedRange<Double> = -12.0...12.0
     static let inputTrimStepDB: Double = 0.5
 
+    static func draggedTrimDB(from start: Double, verticalTranslation: Double) -> Double {
+        let steps = (-verticalTranslation / 2).rounded()
+        return clampedInputTrimDB(start + steps * inputTrimStepDB)
+    }
+
     static func clampedInputTrimDB(_ value: Double) -> Double {
         guard value.isFinite else { return 0.0 }
         let clamped = min(max(value, inputTrimDBRange.lowerBound), inputTrimDBRange.upperBound)

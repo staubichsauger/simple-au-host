@@ -1,5 +1,5 @@
-import Combine
 import Foundation
+import Observation
 
 struct TrackChannelMeterState: Equatable {
     static let silenceDB: Double = -120.0
@@ -82,7 +82,6 @@ struct TrackMeterState: Equatable {
     var outputRight: TrackChannelMeterState?
     var inputClipped = false
     var outputClipped = false
-    var momentaryLUFS: Double?
 
     static func silent(channelCount: Int) -> TrackMeterState {
         let isStereo = channelCount >= 2
@@ -133,7 +132,6 @@ struct TrackMeterState: Equatable {
     }
 
     mutating func update(with sample: RawTrackMeterSample, deltaTime: Double) {
-        momentaryLUFS = sample.momentaryLUFS
         inputLeft.update(withLinearPeak: sample.inputPeakLeft, deltaTime: deltaTime)
         if let rightPeak = sample.inputPeakRight {
             var right = inputRight ?? TrackChannelMeterState()
@@ -167,71 +165,81 @@ struct TrackMeterState: Equatable {
     }
 }
 
-/// Holds high-frequency per-track meter state in its own `ObservableObject` so
-/// 25 Hz polling only invalidates meter views rather than the full workspace.
+/// SwiftUI observes only the selected track and the property that a view reads.
+/// Peak updates must not invalidate unrelated strips or the slower LUFS readout.
 @MainActor
-final class TrackMeterStore: ObservableObject {
+@Observable
+final class TrackMeterStore {
     static let pollIntervalSeconds: Double = 0.04
 
-    @Published private(set) var metersByTrackID: [UUID: TrackMeterState] = [:]
+    @Observable
+    fileprivate final class Reading {
+        var peaks: TrackMeterState
+        var loudness: Double?
+
+        init(channelCount: Int) {
+            peaks = .silent(channelCount: channelCount)
+        }
+    }
+
+    private var readings: [UUID: Reading] = [:]
 
     func meterState(for trackID: UUID, channelCount: Int) -> TrackMeterState {
-        if let existing = metersByTrackID[trackID] {
-            return existing
-        }
-        return TrackMeterState.silent(channelCount: channelCount)
+        readings[trackID]?.peaks ?? .silent(channelCount: channelCount)
+    }
+
+    func displayedLUFS(for trackID: UUID) -> Double? {
+        readings[trackID]?.loudness
     }
 
     func ingest(_ samples: [RawTrackMeterSample], deltaTime: Double = pollIntervalSeconds) {
-        var nextMeters = metersByTrackID
         var activeIDs = Set<UUID>()
         activeIDs.reserveCapacity(samples.count)
-
         for sample in samples {
             activeIDs.insert(sample.trackID)
-            var state = nextMeters[sample.trackID] ?? TrackMeterState.silent(channelCount: sample.channelCount)
-            state.update(with: sample, deltaTime: deltaTime)
-            nextMeters[sample.trackID] = state
+            let reading: Reading
+            if let existing = readings[sample.trackID] {
+                reading = existing
+            } else {
+                reading = Reading(channelCount: sample.channelCount)
+                readings[sample.trackID] = reading
+            }
+            var peaks = reading.peaks
+            peaks.update(with: sample, deltaTime: deltaTime)
+            if peaks != reading.peaks { reading.peaks = peaks }
+            let loudness = sample.momentaryLUFS.map { ($0 * 10).rounded() / 10 }
+            if loudness != reading.loudness { reading.loudness = loudness }
         }
 
-        for trackID in nextMeters.keys where !activeIDs.contains(trackID) {
-            nextMeters.removeValue(forKey: trackID)
-        }
-
-        if nextMeters != metersByTrackID {
-            metersByTrackID = nextMeters
+        if readings.count != activeIDs.count {
+            readings = readings.filter { activeIDs.contains($0.key) }
         }
     }
 
     func clearClip(for trackID: UUID) {
-        guard var state = metersByTrackID[trackID], state.isClipped else { return }
-        state.inputClipped = false
-        state.outputClipped = false
-        metersByTrackID[trackID] = state
+        guard let reading = readings[trackID], reading.peaks.isClipped else { return }
+        var peaks = reading.peaks
+        peaks.inputClipped = false
+        peaks.outputClipped = false
+        reading.peaks = peaks
     }
 
     func clearAllClips() {
-        var nextMeters = metersByTrackID
-        var didChange = false
-        for (trackID, var state) in nextMeters where state.isClipped {
-            state.inputClipped = false
-            state.outputClipped = false
-            nextMeters[trackID] = state
-            didChange = true
-        }
-        if didChange {
-            metersByTrackID = nextMeters
-        }
+        for trackID in readings.keys { clearClip(for: trackID) }
     }
 
     func reset() {
-        if !metersByTrackID.isEmpty {
-            metersByTrackID = [:]
-        }
+        if !readings.isEmpty { readings.removeAll() }
     }
 }
 
 extension MultiTrackViewModel {
+    /// Keep a drag local to its field until release. The audio target still follows each step.
+    func previewTrackInputTrimDB(_ decibels: Double, for trackID: UUID) {
+        guard isRunning else { return }
+        controller.setTrackInputTrimDB(decibels, for: trackID)
+    }
+
     func setTrackInputTrimDB(_ decibels: Double, for trackID: UUID) {
         guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { return }
         let clamped = MultiTrackTrackConfiguration.clampedInputTrimDB(decibels)

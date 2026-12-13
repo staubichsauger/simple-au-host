@@ -265,10 +265,12 @@ final class CompanionTrackActionTests: XCTestCase {
                 RawTrackMeterSample(trackID: $0.id, channelCount: 1, inputPeakLeft: 1, inputPeakRight: nil,
                                     outputPeakLeft: 1, outputPeakRight: nil, inputClipped: true, outputClipped: true)
             })
-            XCTAssertEqual(model.meterStore.metersByTrackID.values.filter(\.isClipped).count, 2)
+            for track in model.tracks {
+                XCTAssertTrue(model.meterStore.meterState(for: track.id, channelCount: 1).isClipped)
+            }
             XCTAssertEqual(post("clear-clip", body, to: model), 200)
             for track in model.tracks {
-                XCTAssertEqual(model.meterStore.metersByTrackID[track.id]?.isClipped, false)
+                XCTAssertFalse(model.meterStore.meterState(for: track.id, channelCount: 1).isClipped)
             }
         }
     }

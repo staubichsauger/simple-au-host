@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import SimpleAUHost
 
@@ -586,5 +587,53 @@ final class TrackMeterTimingTests: XCTestCase {
         let tone = (0..<24_000).map { Float(0.1 * sin(2 * Double.pi * 10_000 * Double($0) / 48_000)) }
         meter.process(tone, nil, count: tone.count)
         XCTAssertEqual(try XCTUnwrap(meter.value), -19.7, accuracy: 0.1)
+    }
+}
+
+final class PerformUpdateTests: XCTestCase {
+    func testTrimDragUsesAbsoluteDistanceAndClampsAtBothEnds() {
+        let trim = MultiTrackTrackConfiguration.draggedTrimDB
+        XCTAssertEqual(trim(1.5, -2), 2)
+        XCTAssertEqual(trim(1.5, 6), 0)
+        XCTAssertEqual(trim(1.5, 0), 1.5)
+        XCTAssertEqual(trim(1.5, 100), -12)
+        XCTAssertEqual(trim(1.5, -100), 12)
+    }
+
+    @MainActor
+    func testPeakUpdatesAreIsolatedFromOtherTracksAndLoudness() {
+        let store = TrackMeterStore()
+        let first = UUID()
+        let second = UUID()
+        func sample(_ id: UUID, _ peak: Float, _ level: Double) -> RawTrackMeterSample {
+            RawTrackMeterSample(trackID: id, channelCount: 1, inputPeakLeft: peak, inputPeakRight: nil,
+                                outputPeakLeft: peak, outputPeakRight: nil, inputClipped: false,
+                                outputClipped: false, momentaryLUFS: level)
+        }
+        let unchanged = sample(second, 0.1, -30)
+        store.ingest([sample(first, 0.1, -23), unchanged])
+        let firstChanged = AtomicCounter()
+        let secondChanged = AtomicCounter()
+        let loudnessChanged = AtomicCounter()
+        withObservationTracking {
+            _ = store.meterState(for: first, channelCount: 1)
+        } onChange: { firstChanged.store(1) }
+        withObservationTracking {
+            _ = store.meterState(for: second, channelCount: 1)
+        } onChange: { secondChanged.store(1) }
+        withObservationTracking {
+            _ = store.displayedLUFS(for: first)
+        } onChange: { loudnessChanged.store(1) }
+
+        store.ingest([sample(first, 0.8, -23.01), unchanged])
+        XCTAssertEqual(firstChanged.load(), 1)
+        XCTAssertEqual(secondChanged.load(), 0)
+        XCTAssertEqual(loudnessChanged.load(), 0)
+        store.ingest([sample(first, 0.8, -22.7), unchanged])
+        XCTAssertEqual(loudnessChanged.load(), 1)
+        XCTAssertEqual(store.displayedLUFS(for: first), -22.7)
+        store.reset()
+        XCTAssertEqual(secondChanged.load(), 1)
+        XCTAssertNil(store.displayedLUFS(for: first))
     }
 }
