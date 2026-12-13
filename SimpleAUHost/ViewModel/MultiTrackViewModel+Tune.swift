@@ -7,17 +7,13 @@ extension MultiTrackViewModel {
             .reduce(into: 0) { count, track in
                 for insert in track.plugins {
                     guard let pluginID = insert.pluginID,
-                          let plugin = plugins.first(where: { $0.id == pluginID }),
+                          let plugin = pluginsByID[pluginID],
                           isTunerPlugin(plugin) else {
                         continue
                     }
                     count += 1
                 }
             }
-    }
-
-    var performTracks: [MultiTrackTrackConfiguration] {
-        tracks.filter(trackHasConfiguredTuneInsert)
     }
 
     var stagedTuneKeyTitle: String {
@@ -376,7 +372,7 @@ extension MultiTrackViewModel {
 
         for insert in track.plugins {
             guard let pluginID = insert.pluginID,
-                  let plugin = plugins.first(where: { $0.id == pluginID }) else {
+                  let plugin = pluginsByID[pluginID] else {
                 continue
             }
 
@@ -401,10 +397,10 @@ extension MultiTrackViewModel {
         }
     }
 
-    private func trackHasConfiguredTuneInsert(_ track: MultiTrackTrackConfiguration) -> Bool {
+    func trackHasConfiguredTuneInsert(_ track: MultiTrackTrackConfiguration) -> Bool {
         track.plugins.contains { insert in
             guard let pluginID = insert.pluginID,
-                  let plugin = plugins.first(where: { $0.id == pluginID }) else {
+                  let plugin = pluginsByID[pluginID] else {
                 return false
             }
             return isTunerPlugin(plugin)

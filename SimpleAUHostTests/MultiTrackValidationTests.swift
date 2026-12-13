@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import SimpleAUHost
 
@@ -537,5 +538,102 @@ final class MultiTrackValidationTests: XCTestCase {
             currentBufferSize: 64,
             bufferSizeRange: 32...512
         )
+    }
+}
+
+final class MomentaryLoudnessTests: XCTestCase {
+    func testOneKilohertzToneAndSilence() throws {
+        for rate in [44_100, 48_000, 96_000] {
+            let mono = MomentaryLoudness(sampleRate: Double(rate))
+            let stereo = MomentaryLoudness(sampleRate: Double(rate))
+            let tone = (0..<(rate / 10)).map { index in
+                Float(0.1 * sin(2 * Double.pi * 1000 * Double(index) / Double(rate)))
+            }
+            for block in 0..<5 {
+                tone.withUnsafeBufferPointer { samples in
+                    guard let start = samples.baseAddress else { return }
+                    mono.process(start, nil, count: 127)
+                    mono.process(start + 127, nil, count: samples.count - 127)
+                    stereo.process(start, start, count: samples.count)
+                }
+                if block < 3 { XCTAssertNil(mono.value) }
+            }
+            let level = try XCTUnwrap(mono.value)
+            XCTAssertEqual(level, -23.0, accuracy: 0.1)
+            XCTAssertEqual(try XCTUnwrap(stereo.value) - level, 3.01, accuracy: 0.01)
+            let silence = [Float](repeating: 0, count: rate / 2)
+            mono.process(silence, nil, count: silence.count)
+            XCTAssertNil(mono.value)
+        }
+    }
+}
+
+final class TrackMeterTimingTests: XCTestCase {
+    func testPeakHoldDecaysOnlyAfterExpiry() {
+        var meter = TrackChannelMeterState()
+        meter.update(withLinearPeak: 1, deltaTime: 0)
+        meter.update(withLinearPeak: 0, deltaTime: 1.15)
+        XCTAssertEqual(meter.peakHoldDB, 0, accuracy: 0.001)
+        meter.update(withLinearPeak: 0, deltaTime: 0.1)
+        XCTAssertEqual(meter.peakHoldDB, -1, accuracy: 0.001)
+        meter.update(withLinearPeak: 0, deltaTime: 0.1)
+        XCTAssertEqual(meter.peakHoldDB, -3, accuracy: 0.001)
+    }
+
+    func testHighFrequencyWeightingAndNonFiniteRecovery() throws {
+        let meter = MomentaryLoudness(sampleRate: 48_000)
+        let invalid: [Float] = [.nan, .infinity, -.infinity]
+        meter.process(invalid, nil, count: invalid.count)
+        let tone = (0..<24_000).map { Float(0.1 * sin(2 * Double.pi * 10_000 * Double($0) / 48_000)) }
+        meter.process(tone, nil, count: tone.count)
+        XCTAssertEqual(try XCTUnwrap(meter.value), -19.7, accuracy: 0.1)
+    }
+}
+
+final class PerformUpdateTests: XCTestCase {
+    func testTrimDragUsesAbsoluteDistanceAndClampsAtBothEnds() {
+        let trim = MultiTrackTrackConfiguration.draggedTrimDB
+        XCTAssertEqual(trim(1.5, -2), 2)
+        XCTAssertEqual(trim(1.5, 6), 0)
+        XCTAssertEqual(trim(1.5, 0), 1.5)
+        XCTAssertEqual(trim(1.5, 100), -12)
+        XCTAssertEqual(trim(1.5, -100), 12)
+    }
+
+    @MainActor
+    func testPeakUpdatesAreIsolatedFromOtherTracksAndLoudness() {
+        let store = TrackMeterStore()
+        let first = UUID()
+        let second = UUID()
+        func sample(_ id: UUID, _ peak: Float, _ level: Double) -> RawTrackMeterSample {
+            RawTrackMeterSample(trackID: id, channelCount: 1, inputPeakLeft: peak, inputPeakRight: nil,
+                                outputPeakLeft: peak, outputPeakRight: nil, inputClipped: false,
+                                outputClipped: false, momentaryLUFS: level)
+        }
+        let unchanged = sample(second, 0.1, -30)
+        store.ingest([sample(first, 0.1, -23), unchanged])
+        let firstChanged = AtomicCounter()
+        let secondChanged = AtomicCounter()
+        let loudnessChanged = AtomicCounter()
+        withObservationTracking {
+            _ = store.meterState(for: first, channelCount: 1)
+        } onChange: { firstChanged.store(1) }
+        withObservationTracking {
+            _ = store.meterState(for: second, channelCount: 1)
+        } onChange: { secondChanged.store(1) }
+        withObservationTracking {
+            _ = store.displayedLUFS(for: first)
+        } onChange: { loudnessChanged.store(1) }
+
+        store.ingest([sample(first, 0.8, -23.01), unchanged])
+        XCTAssertEqual(firstChanged.load(), 1)
+        XCTAssertEqual(secondChanged.load(), 0)
+        XCTAssertEqual(loudnessChanged.load(), 0)
+        store.ingest([sample(first, 0.8, -22.7), unchanged])
+        XCTAssertEqual(loudnessChanged.load(), 1)
+        XCTAssertEqual(store.displayedLUFS(for: first), -22.7)
+        store.reset()
+        XCTAssertEqual(secondChanged.load(), 1)
+        XCTAssertNil(store.displayedLUFS(for: first))
     }
 }

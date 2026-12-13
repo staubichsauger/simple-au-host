@@ -37,6 +37,14 @@ Workflow support:
 - Unsaved-change tracking and close/quit protection
 - Startup automation: open last saved or a specific show, protect a startup show as a template, launch directly into **Perform**, and auto-start the engine
 
+## Perform track controls
+
+- Mono and stereo input/output meters with peak hold and click-to-clear **CLIP** indicators
+- Pre-plugin input trim from −12 to +12 dB by vertical drag or text entry, plus independent output mute. Both settings are saved with the show.
+- Tune speed and transition values beside the track name for supported tuning presets
+- Momentary output loudness in LUFS over 400 ms for **Broadcast/Post** tracks
+- [Track controls and meter guide](docs/user-guide.md#track-controls-and-meters)
+
 ## Live tuning & Bitfocus Companion
 
 - Centralized **Perform** workspace for live tuning without opening plugin windows
@@ -46,7 +54,7 @@ Workflow support:
 - Optional **ChurchTools** integration to import service setlists and refresh agenda updates live (with macOS Keychain token storage, arrangement/note key parsing, and preservation of local soundcheck edits)
 - Staged key editing with one-click **Apply** (`⌘↩`)
 - Local HTTP control API on `http://127.0.0.1:52719`
-- Dedicated Bitfocus Companion module (`companion/simple-au-host/`) with actions, feedbacks, and variables — see [docs/companion.md](docs/companion.md)
+- Dedicated Bitfocus Companion module (`companion/simple-au-host/`) with track mute, trim nudges, clip reset, signal and clip feedback, and per-track peak variables — see [docs/companion.md](docs/companion.md)
 
 ## Requirements & constraints
 

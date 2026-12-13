@@ -80,6 +80,10 @@ If you accidentally clicked Don't Allow, enable SimpleAUHost under **System Sett
 
 ---
 
+### Check levels in Perform
+
+With the engine running, open **Perform** and check **IN** and **OUT** for each track. Drag **TRIM** vertically to set the level feeding the plugins. If **CLIP** lights up, reduce gain and click the indicator to clear it. Check **MUTE** before saving. See [Track controls and meters](user-guide.md#track-controls-and-meters) for details.
+
 ## 5. Save your show
 
 Click **Save As** in the top bar (or press `⇧⌘S`). Shows are saved as `.sahsession` files in:
@@ -94,7 +98,7 @@ Once saved, press `⌘S` anytime to update the file. A small dot next to the sho
 
 ## 6. Optional: Set up live vocal tuning
 
-Add **Waves Tune Real-Time** or **[Simple Live Tune](https://github.com/staubichsauger/simple-live-tune/releases)** to one or more tracks in **Rack**. SimpleAUHost recognizes them automatically and adds them to the **Perform** tab.
+Add **Waves Tune Real-Time** or **[Simple Live Tune](https://github.com/staubichsauger/simple-live-tune/releases)** to one or more tracks in **Rack**. SimpleAUHost automatically adds tuning controls to those track headers in **Perform**.
 
 From **Perform**, you can:
 

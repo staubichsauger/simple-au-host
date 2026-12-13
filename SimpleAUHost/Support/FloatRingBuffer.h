@@ -21,6 +21,9 @@ typedef struct SAHFloatRingBuffer {
 typedef struct SAHAtomicCounter {
     _Atomic uint64_t value;
 } SAHAtomicCounter;
+typedef struct SAHAtomicFloat {
+    _Atomic uint32_t bits;
+} SAHAtomicFloat;
 
 // `buffer` must be zero-initialized before its first init call. Init may be
 // called again on an initialized buffer to resize (while both endpoints are
@@ -53,6 +56,11 @@ bool SAHAtomicCounterCompareExchange(SAHAtomicCounter *counter, uint64_t expecte
 void SAHAtomicCounterIncrement(SAHAtomicCounter *counter);
 void SAHAtomicCounterAdd(SAHAtomicCounter *counter, uint64_t amount);
 void SAHAtomicCounterStoreMax(SAHAtomicCounter *counter, uint64_t candidate);
+
+float SAHAtomicFloatLoad(const SAHAtomicFloat *slot);
+void SAHAtomicFloatStore(SAHAtomicFloat *slot, float value);
+float SAHAtomicFloatExchange(SAHAtomicFloat *slot, float value);
+void SAHAtomicFloatStoreMax(SAHAtomicFloat *slot, float candidate);
 
 typedef struct SAHWorkgroupToken {
     os_workgroup_join_token_s token;

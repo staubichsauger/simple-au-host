@@ -74,6 +74,7 @@ extension MultiTrackViewModel {
         broadcastPrerollMultiplier = latencyBufferSettings.broadcastPrerollMultiplier
         tracks = []
         addTrack(layout: .mono)
+        meterStore.reset()
         tuneState = MultiTrackTuneState()
         currentSessionURL = nil
         isCurrentSessionStartupTemplate = false
@@ -280,6 +281,7 @@ extension MultiTrackViewModel {
         tracks = session.tracks.isEmpty
             ? [MultiTrackTrackConfiguration(name: "Track 1", layout: .mono)]
             : deduplicatedTrackIDs(session.tracks)
+        meterStore.reset()
 
         currentSessionURL = sourceURL
         currentSessionName = sourceURL.map(sessionDisplayName(for:)) ?? session.name
@@ -354,6 +356,8 @@ extension MultiTrackViewModel {
                 isOutputAssigned: track.isOutputAssigned,
                 latencyClass: track.latencyClass,
                 tuneStrength: track.tuneStrength,
+                inputTrimDB: track.inputTrimDB,
+                isMuted: track.isMuted,
                 plugins: plugins,
                 isEnabled: track.isEnabled
             )

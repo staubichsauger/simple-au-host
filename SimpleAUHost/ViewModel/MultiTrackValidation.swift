@@ -65,6 +65,8 @@ enum MultiTrackValidation {
             track.outputStartChannel = 1
         }
 
+        track.inputTrimDB = MultiTrackTrackConfiguration.clampedInputTrimDB(track.inputTrimDB)
+
         return track
     }
 

@@ -279,6 +279,65 @@ void SAHAtomicCounterStoreMax(SAHAtomicCounter *counter, uint64_t candidate) {
     }
 }
 
+static inline uint32_t SAHFloatToBits(float value) {
+    uint32_t bits = 0;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static inline float SAHBitsToFloat(uint32_t bits) {
+    float value = 0.0f;
+    memcpy(&value, &bits, sizeof(bits));
+    return value;
+}
+
+float SAHAtomicFloatLoad(const SAHAtomicFloat *slot) {
+    if (slot == NULL) {
+        return 0.0f;
+    }
+
+    uint32_t bits = atomic_load_explicit(&slot->bits, memory_order_acquire);
+    return SAHBitsToFloat(bits);
+}
+
+void SAHAtomicFloatStore(SAHAtomicFloat *slot, float value) {
+    if (slot == NULL) {
+        return;
+    }
+
+    atomic_store_explicit(&slot->bits, SAHFloatToBits(value), memory_order_release);
+}
+
+float SAHAtomicFloatExchange(SAHAtomicFloat *slot, float value) {
+    if (slot == NULL) {
+        return 0.0f;
+    }
+
+    uint32_t previous = atomic_exchange_explicit(&slot->bits, SAHFloatToBits(value), memory_order_acq_rel);
+    return SAHBitsToFloat(previous);
+}
+
+void SAHAtomicFloatStoreMax(SAHAtomicFloat *slot, float candidate) {
+    if (slot == NULL || !(candidate >= 0.0f)) {
+        return;
+    }
+
+    uint32_t candidateBits = SAHFloatToBits(candidate);
+    uint32_t currentBits = atomic_load_explicit(&slot->bits, memory_order_relaxed);
+    float current = SAHBitsToFloat(currentBits);
+    while (candidate > current) {
+        if (atomic_compare_exchange_weak_explicit(
+                &slot->bits,
+                &currentBits,
+                candidateBits,
+                memory_order_relaxed,
+                memory_order_relaxed)) {
+            return;
+        }
+        current = SAHBitsToFloat(currentBits);
+    }
+}
+
 bool SAHWorkgroupJoin(void *workgroup, SAHWorkgroupToken *outToken) {
     if (workgroup == NULL || outToken == NULL) {
         return false;

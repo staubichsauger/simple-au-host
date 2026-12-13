@@ -111,6 +111,7 @@ final class MultiTrackViewModel: ObservableObject {
 
     private let catalog = AudioHostController()
     let controller = MultiTrackAudioHostController()
+    let meterStore = TrackMeterStore()
     let companionControlServer = CompanionControlServer()
     let startupPreferencesStore: StartupPreferencesStore
     let churchToolsPreferencesStore: ChurchToolsPreferencesStore
@@ -122,6 +123,7 @@ final class MultiTrackViewModel: ObservableObject {
     var latencyBufferSettings = MultiTrackLatencyBufferSettings(hardwareBufferSize: DefaultBufferSizes.hardwareFrames)
     private var audioDropoutMonitorTask: Task<Void, Never>?
     private var startupDropoutResetTask: Task<Void, Never>?
+    var trackMeterPollTimer: Timer?
     var currentSessionURL: URL?
     private var telemetryPublishingEnabled = false
     private let telemetryPublishingEnabledFlag = AtomicCounter()
@@ -168,6 +170,8 @@ final class MultiTrackViewModel: ObservableObject {
         let controller = controller
         if Thread.isMainThread {
             MainActor.assumeIsolated {
+                trackMeterPollTimer?.invalidate()
+                trackMeterPollTimer = nil
                 embeddedPluginEditorSession?.invalidate()
                 embeddedPluginEditorSession = nil
                 controller.closePluginEditorWindows()
@@ -176,6 +180,8 @@ final class MultiTrackViewModel: ObservableObject {
         } else {
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated {
+                    trackMeterPollTimer?.invalidate()
+                    trackMeterPollTimer = nil
                     embeddedPluginEditorSession?.invalidate()
                     embeddedPluginEditorSession = nil
                     controller.closePluginEditorWindows()
@@ -685,6 +691,7 @@ final class MultiTrackViewModel: ObservableObject {
                 if currentTuneKey != initialTuneKey {
                     _ = try self.controller.applyTuneKeySelection(currentTuneKey)
                 }
+                self.syncTrackSignalControlsToRunningEngine()
                 self.syncTuneStrengthSelectionsFromRunningEngine()
                 self.isRunning = true
                 // Capture baseline state for untouched inserts without marking dirty so
@@ -692,10 +699,12 @@ final class MultiTrackViewModel: ObservableObject {
                 self.captureLivePluginStates(marksSessionDirty: false)
                 self.refreshTrackPluginLatencyFrames()
                 self.refreshPublishedTelemetry()
+                self.startTrackMeterPolling()
                 self.startAudioDropoutMonitoring()
                 self.scheduleStartupDropoutReset()
                 self.statusMessage = "Running."
             } catch {
+                self.stopTrackMeterPolling(resetMeters: true)
                 self.audioDropoutMonitorTask?.cancel()
                 self.audioDropoutMonitorTask = nil
                 self.startupDropoutResetTask?.cancel()
@@ -762,6 +771,7 @@ final class MultiTrackViewModel: ObservableObject {
         isStoppingEngine = true
         clearEmbeddedPluginEditor()
         controller.closePluginEditorWindows()
+        stopTrackMeterPolling(resetMeters: true)
         audioDropoutMonitorTask?.cancel()
         audioDropoutMonitorTask = nil
         startupDropoutResetTask?.cancel()

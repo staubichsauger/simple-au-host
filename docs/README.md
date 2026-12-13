@@ -21,7 +21,7 @@ SimpleAUHost is organized into four tabs across the top bar:
 
 | Tab | What it's for |
 | --- | --- |
-| **Perform** | **Run the show.** Toggle tuning, adjust per-track tuning strength, stage and apply keys, step through the setlist, and switch saved shows. |
+| **Perform** | **Run the show.** [Monitor levels, trim inputs and mute outputs](user-guide.md#track-controls-and-meters), adjust tuning strength, stage and apply keys, step through the setlist, and switch saved shows. |
 | **Rack** | **Build the audio rig.** Add mono/stereo tracks, route inputs and outputs, pick latency classes, build plugin chains, and open live plugin editors. |
 | **Show** | **Check show health.** Load saved shows, review routing warnings, and monitor live dropout and performance diagnostics. |
 | **Setup** | **Configure hardware and startup.** Pick your audio interface, set buffer sizes, configure launch automation and templates, and check Companion status. |

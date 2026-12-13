@@ -69,15 +69,31 @@ If validation fails when you press **Play**, SimpleAUHost shows the full list of
 
 ## Perform
 
-![Perform workspace with tuner tracks, saved shows, global key controls, and an editable setlist](images/perform.jpg)
+![Perform showing inline tune settings, trim fields, input and output meters, and two broadcast LUFS readings](images/perform.png)
 
-**Perform** is designed for running a live event. The left side lists your tuner tracks and saved shows; the right side puts global tuning, key selection, and your setlist within easy reach.
+*Example layout with simulated tracks and meter readings.*
 
-### Tuner tracks
+The left pane lists all tracks and saved shows. The right pane contains global tuning, key selection, and the setlist.
 
-Every track that has a recognized **Waves Tune Real-Time** or **Simple Live Tune** insert appears here. A green dot means the track is enabled; a grey dot and dimmed name mean it is switched off.
+### Track controls and meters
 
-Choose a tuning strength preset for each track:
+A green dot marks an enabled track, red marks a muted track, and grey marks a disabled track. You can adjust trim and mute while audio is running. Save the show with `⌘S` to keep those settings. Older shows open with 0 dB trim and mute off.
+
+| Control | How to use it |
+| --- | --- |
+| **TRIM** | Drag up to raise input gain or down to lower it in 0.5 dB steps. Click to type a value from −12 to +12 dB and press Return. Escape cancels the edit. Right-click to reset to 0 dB. |
+| **IN** | Check the signal after trim, before plugins. Stereo tracks show two bars. The peak marker briefly holds the highest level. |
+| **OUT** | Compare the output after plugins and mute with the input. If only OUT clips, check gain inside the plugin chain. |
+| **MUTE** | Silence the track output. The input meter stays active, so you can check a source before unmuting. |
+| **CLIP** | Lights when either meter reaches 0 dBFS. Reduce the gain, then click **CLIP** to clear the warning and check whether it returns. |
+
+### Broadcast loudness
+
+Choose **Broadcast/Post** in **Rack** to see momentary **LUFS** in the track header. The reading covers the last 400 ms of output after plugins and mute. Use it to compare short passages. It does not measure integrated loudness for the whole show. A dash appears before the first full window and when the output falls silent.
+
+### Tuning presets
+
+Tracks with **Waves Tune Real-Time** or **Simple Live Tune** show a preset selector in the header. The speed and transition values appear beside the track name when available. In a narrow pane, use the preset menu.
 
 | Preset | What it does |
 | --- | --- |
