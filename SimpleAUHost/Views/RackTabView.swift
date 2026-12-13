@@ -274,6 +274,30 @@ struct RackTabView: View {
                 rackInputControl(track)
                 rackOutputControl(track)
                 rackModeControl(track)
+                rackRoutingRow(label: "Rec") {
+                    StudioInlinePicker(options: RecordingSource.allCases, selection: track.recordingSource, title: { $0.rawValue })
+                    Button {
+                        track.wrappedValue.isRecordArmed.toggle()
+                    } label: {
+                        Text("R")
+                            .font(.system(size: 11, weight: .bold))
+                            .frame(width: 22, height: 18)
+                            .foregroundStyle(value.isRecordArmed ? .white : StudioTheme.secondaryText)
+                            .background(value.isRecordArmed ? StudioTheme.danger : Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                    .help(value.isRecordArmed ? "Disarm Recording" : "Arm for Recording")
+                }
+                .disabled(!value.isEnabled || viewModel.recordingPhase != .idle)
+                rackRoutingRow(label: "MP3") {
+                    StudioInlinePicker(
+                        options: [nil] + RecordingSettings.bitrates.map(Optional.some),
+                        selection: track.recordingBitrate,
+                        title: { recordingBitrateTitle($0) }
+                    )
+                    .help("Use Setup defaults or override this track’s bitrate")
+                }
+                .disabled(!value.isEnabled || viewModel.recordingPhase != .idle)
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 10)
@@ -302,6 +326,15 @@ struct RackTabView: View {
         .contextMenu {
             trackActionsMenu(value)
         }
+    }
+
+    private func recordingBitrateTitle(_ bitrate: Int?) -> String {
+        let settings = viewModel.recordingSettings
+        if let bitrate {
+            return settings.mode == .vbr ? "\(bitrate) kbps CBR" : "\(bitrate) kbps"
+        }
+        let label = settings.mode == .vbr ? "VBR \(settings.vbrQuality)" : "\(settings.bitrate) kbps"
+        return "Auto · " + label
     }
 
     private func selectTrack(_ value: MultiTrackTrackConfiguration) {

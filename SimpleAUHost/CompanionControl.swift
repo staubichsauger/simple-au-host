@@ -74,6 +74,7 @@ struct CompanionControlStateSnapshot: Codable, Sendable {
     let sessionName: String
     let statusMessage: String
     let isRunning: Bool
+    let recording: RecordingSnapshot
     let tune: CompanionControlTuneSnapshot
     let tracks: [CompanionControlTrackSnapshot]
 }

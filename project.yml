@@ -5,6 +5,7 @@ settings:
   base:
     PRODUCT_BUNDLE_IDENTIFIER: dev.staubichsauger.SimpleAUHost
     MACOSX_DEPLOYMENT_TARGET: 14.0
+    HEADER_SEARCH_PATHS: '$(inherited) "$(PROJECT_TEMP_DIR)/lame/include"'
     SWIFT_VERSION: 6.0
     GENERATE_INFOPLIST_FILE: NO
     INFOPLIST_FILE: SimpleAUHost/Info.plist
@@ -15,10 +16,22 @@ targets:
     platform: macOS
     sources:
       - path: SimpleAUHost
+      - path: Vendor/LAME-COPYING.txt
+        buildPhase: resources
       - path: SimpleAUHost/Assets.xcassets
         buildPhase: resources
+    preBuildScripts:
+      - name: Build LAME MP3 encoder
+        script: /bin/bash "$SRCROOT/scripts/build-lame.sh"
+        inputFiles:
+          - $(SRCROOT)/scripts/build-lame.sh
+          - $(SRCROOT)/Vendor/lame-4.1.tar.gz
+        outputFiles:
+          - $(PROJECT_TEMP_DIR)/lame/include/lame.h
+          - $(PROJECT_TEMP_DIR)/lame/libmp3lame.a
     settings:
       base:
+        OTHER_LDFLAGS: '$(inherited) "$(PROJECT_TEMP_DIR)/lame/libmp3lame.a"'
         PRODUCT_NAME: SimpleAUHost
         SWIFT_OBJC_BRIDGING_HEADER: SimpleAUHost/Support/SimpleAUHost-Bridging-Header.h
         OTHER_CFLAGS: "$(inherited) -std=c11"
