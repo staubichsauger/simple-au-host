@@ -539,3 +539,30 @@ final class MultiTrackValidationTests: XCTestCase {
         )
     }
 }
+
+final class MomentaryLoudnessTests: XCTestCase {
+    func testOneKilohertzToneAndSilence() throws {
+        for rate in [44_100, 48_000, 96_000] {
+            let mono = MomentaryLoudness(sampleRate: Double(rate))
+            let stereo = MomentaryLoudness(sampleRate: Double(rate))
+            let tone = (0..<(rate / 10)).map { index in
+                Float(0.1 * sin(2 * Double.pi * 1000 * Double(index) / Double(rate)))
+            }
+            for block in 0..<5 {
+                tone.withUnsafeBufferPointer { samples in
+                    guard let start = samples.baseAddress else { return }
+                    mono.process(start, nil, count: 127)
+                    mono.process(start + 127, nil, count: samples.count - 127)
+                    stereo.process(start, start, count: samples.count)
+                }
+                if block < 3 { XCTAssertNil(mono.value) }
+            }
+            let level = try XCTUnwrap(mono.value)
+            XCTAssertEqual(level, -23.0, accuracy: 0.1)
+            XCTAssertEqual(try XCTUnwrap(stereo.value) - level, 3.01, accuracy: 0.01)
+            let silence = [Float](repeating: 0, count: rate / 2)
+            mono.process(silence, nil, count: silence.count)
+            XCTAssertNil(mono.value)
+        }
+    }
+}

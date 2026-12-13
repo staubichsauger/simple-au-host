@@ -56,48 +56,43 @@ struct PerformTabView: View {
                     .lineLimit(1)
                     .frame(minWidth: 64, alignment: .leading)
 
+                if let summary = viewModel.tuneStrengthParameterSummary(for: track) {
+                    Text(summary)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(StudioTheme.mutedText)
+                        .lineLimit(1)
+                        .help(summary)
+                }
+
                 Spacer(minLength: 4)
+
+                if track.latencyClass == .broadcast {
+                    LoudnessReadout(trackID: track.id, meterStore: viewModel.meterStore)
+                }
 
                 muteButton(for: track)
 
                 if viewModel.trackHasConfiguredTuneInsert(track) {
-                    Picker(
-                        "Tune Speed",
-                        selection: Binding(
-                            get: { track.tuneStrength },
-                            set: { viewModel.setTuneStrength($0, for: track.id) }
-                        )
-                    ) {
-                        ForEach(TuneStrengthPreset.allCases) { preset in
-                            Text(preset.title).tag(preset)
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        speedPicker(for: track).pickerStyle(.segmented).fixedSize()
+                        speedPicker(for: track).pickerStyle(.menu).frame(width: 92)
                     }
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
-                    .labelsHidden()
-                    .fixedSize()
                 }
             }
 
-            if let summary = viewModel.tuneStrengthParameterSummary(for: track) {
-                Text(summary)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(StudioTheme.mutedText)
-                    .lineLimit(1)
-                    .padding(.leading, 14)
+            HStack(spacing: 8) {
+                TrimField(value: track.inputTrimDB) {
+                    viewModel.setTrackInputTrimDB($0, for: track.id)
+                }
+                TrackMeterStripView(
+                    trackID: track.id,
+                    channelCount: track.channelCount,
+                    isMuted: track.isMuted,
+                    meterStore: viewModel.meterStore,
+                    onClearClip: { viewModel.clearTrackClip(for: track.id) }
+                )
             }
-
-            TrackMeterStripView(
-                trackID: track.id,
-                channelCount: track.channelCount,
-                isMuted: track.isMuted,
-                meterStore: viewModel.meterStore,
-                onClearClip: { viewModel.clearTrackClip(for: track.id) }
-            )
             .padding(.leading, 14)
-
-            inputTrimRow(for: track)
-                .padding(.leading, 14)
         }
         .padding(.vertical, 9)
         .overlay(alignment: .bottom) { Hairline() }
@@ -126,56 +121,17 @@ struct PerformTabView: View {
         .help(track.isMuted ? "Unmute track output" : "Mute track output")
     }
 
-    private func inputTrimRow(for track: MultiTrackTrackConfiguration) -> some View {
-        HStack(spacing: 6) {
-            Text("TRIM")
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                .foregroundStyle(StudioTheme.mutedText)
-                .frame(width: 28, alignment: .leading)
-
-            Button {
-                viewModel.nudgeTrackInputTrimDB(-1.0, for: track.id)
-            } label: {
-                Image(systemName: "minus")
-                    .font(.system(size: 9, weight: .semibold))
+    private func speedPicker(for track: MultiTrackTrackConfiguration) -> some View {
+        Picker("Tune Speed", selection: Binding(
+            get: { track.tuneStrength },
+            set: { viewModel.setTuneStrength($0, for: track.id) }
+        )) {
+            ForEach(TuneStrengthPreset.allCases) { preset in
+                Text(preset.title).tag(preset)
             }
-            .buttonStyle(StudioIconButtonStyle(size: 18))
-            .disabled(track.inputTrimDB <= MultiTrackTrackConfiguration.inputTrimDBRange.lowerBound)
-            .help("Decrease input trim by 1 dB")
-
-            Slider(
-                value: Binding(
-                    get: { track.inputTrimDB },
-                    set: { viewModel.setTrackInputTrimDB($0, for: track.id) }
-                ),
-                in: MultiTrackTrackConfiguration.inputTrimDBRange,
-                step: MultiTrackTrackConfiguration.inputTrimStepDB
-            )
-            .controlSize(.mini)
-
-            Button {
-                viewModel.nudgeTrackInputTrimDB(1.0, for: track.id)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 9, weight: .semibold))
-            }
-            .buttonStyle(StudioIconButtonStyle(size: 18))
-            .disabled(track.inputTrimDB >= MultiTrackTrackConfiguration.inputTrimDBRange.upperBound)
-            .help("Increase input trim by 1 dB")
-
-            Button {
-                viewModel.resetTrackInputTrim(for: track.id)
-            } label: {
-                Text(Self.formattedTrimDB(track.inputTrimDB))
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(track.inputTrimDB == 0 ? StudioTheme.mutedText : StudioTheme.accent)
-                    .frame(width: 52, alignment: .trailing)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(track.inputTrimDB == 0)
-            .help("Input trim (applied before plugins). Click to reset to 0.0 dB.")
         }
+        .controlSize(.small)
+        .labelsHidden()
     }
 
     private func trackStatusDotColor(for track: MultiTrackTrackConfiguration) -> Color {
@@ -186,11 +142,6 @@ struct PerformTabView: View {
     private func trackStatusDotHelp(for track: MultiTrackTrackConfiguration) -> String {
         guard track.isEnabled else { return "Track disabled" }
         return track.isMuted ? "Track muted" : "Track enabled"
-    }
-
-    private static func formattedTrimDB(_ decibels: Double) -> String {
-        let sign = decibels > 0 ? "+" : ""
-        return String(format: "%@%.1f dB", sign, decibels)
     }
 
     private var performTuningPane: some View {
@@ -209,6 +160,79 @@ struct PerformTabView: View {
     private var selectedTuneSongSummary: String? {
         guard let selectedIndex = viewModel.selectedTuneSongIndex else { return nil }
         return "\(selectedIndex + 1) / \(viewModel.tuneSongs.count) · \(viewModel.selectedTuneSongKeyTitle)"
+    }
+}
+
+private struct TrimField: View {
+    let value: Double
+    let setValue: (Double) -> Void
+    @State private var origin: Double?
+    @State private var draft = ""
+    @State private var editing = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("TRIM").foregroundStyle(StudioTheme.mutedText)
+            Group {
+                if editing {
+                    TextField("Trim", text: $draft)
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .onAppear { focused = true }
+                        .onSubmit { commit() }
+                        .onExitCommand { editing = false }
+                        .onChange(of: focused) { _, active in
+                            if !active && editing { commit() }
+                        }
+                } else {
+                    Text(String(format: "%.1f", value))
+                        .foregroundStyle(value == 0 ? StudioTheme.secondaryText : StudioTheme.accent)
+                }
+            }
+            .frame(width: 36, alignment: .trailing)
+            Text("dB").foregroundStyle(StudioTheme.mutedText)
+        }
+        .font(.system(size: 10, weight: .medium, design: .monospaced))
+        .multilineTextAlignment(.trailing)
+        .padding(.horizontal, 6)
+        .frame(height: 21)
+        .background(StudioTheme.control, in: RoundedRectangle(cornerRadius: 4))
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 3)
+            .onChanged { drag in
+                if origin == nil { origin = value }
+                let steps = (-drag.translation.height / 4).rounded()
+                setValue((origin ?? value) + steps * MultiTrackTrackConfiguration.inputTrimStepDB)
+            }
+            .onEnded { _ in origin = nil }, including: editing ? .subviews : .all)
+        .onTapGesture {
+            guard !editing else { return }
+            draft = String(format: "%.1f", value)
+            editing = true
+        }
+        .contextMenu { Button("Reset Trim to 0 dB") { setValue(0) } }
+        .help("Drag up or down to adjust input trim, or click to type (±12 dB).")
+    }
+
+    private func commit() {
+        editing = false
+        let text = draft.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        if let number = Double(text), number.isFinite { setValue(number) }
+    }
+}
+
+private struct LoudnessReadout: View {
+    let trackID: UUID
+    @ObservedObject var meterStore: TrackMeterStore
+
+    var body: some View {
+        let level = meterStore.metersByTrackID[trackID]?.momentaryLUFS
+        Text(level.map { String(format: "%.1f LUFS", $0) } ?? "— LUFS")
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(StudioTheme.secondaryText)
+            .frame(width: 76, alignment: .trailing)
+            .help("Momentary output loudness (400 ms, after mute)")
     }
 }
 

@@ -76,6 +76,7 @@ struct RawTrackMeterSample: Sendable, Equatable {
     let outputPeakRight: Float?
     let inputClipped: Bool
     let outputClipped: Bool
+    var momentaryLUFS: Double?
 }
 
 /// Lock-free, allocation-free linear gain ramp used on the audio thread so
@@ -122,5 +123,90 @@ struct RealtimeGainSmoother {
             }
         }
         return currentGain
+    }
+}
+
+/// BS.1770 K-weighting for mono/stereo. Only the audio thread mutates filter
+/// history and energy blocks. The UI reads the last complete window atomically.
+final class MomentaryLoudness {
+    private struct Biquad {
+        let feed0, feed1, feed2, feedback1, feedback2: Double
+        var delay1 = 0.0
+        var delay2 = 0.0
+
+        mutating func filter(_ input: Double) -> Double {
+            let output = feed0 * input + delay1
+            delay1 = feed1 * input - feedback1 * output + delay2
+            delay2 = feed2 * input - feedback2 * output
+            return output
+        }
+    }
+
+    private struct Channel {
+        var shelf: Biquad
+        var highPass: Biquad
+
+        init(rate: Double) {
+            let shelfWarp = tan(.pi * 1681.974450955533 / rate)
+            let damping = shelfWarp / 0.7071752369554196
+            let gain = pow(10.0, 3.999843853973347 / 20)
+            let mid = pow(gain, 0.4996667741545416)
+            let scale = 1 / (1 + damping + shelfWarp * shelfWarp)
+            shelf = Biquad(
+                feed0: (gain + mid * damping + shelfWarp * shelfWarp) * scale,
+                feed1: 2 * (shelfWarp * shelfWarp - gain) * scale,
+                feed2: (gain - mid * damping + shelfWarp * shelfWarp) * scale,
+                feedback1: 2 * (shelfWarp * shelfWarp - 1) * scale,
+                feedback2: (1 - damping + shelfWarp * shelfWarp) * scale
+            )
+            let passWarp = tan(.pi * 38.13547087602444 / rate)
+            let passDamping = passWarp / 0.5003270373238773
+            let norm = 1 / (1 + passDamping + passWarp * passWarp)
+            highPass = Biquad(feed0: 1, feed1: -2, feed2: 1,
+                              feedback1: 2 * (passWarp * passWarp - 1) * norm, feedback2: (1 - passDamping + passWarp * passWarp) * norm)
+        }
+
+        mutating func energy(_ sample: Float) -> Double {
+            let weighted = highPass.filter(shelf.filter(sample.isFinite ? Double(sample) : 0))
+            return weighted * weighted
+        }
+    }
+
+    private var left, right: Channel
+    private let blockFrames: Int
+    private var frames = 0
+    private var energy = 0.0
+    private var previous = (0.0, 0.0, 0.0)
+    private var completed = 0
+    private let meanSquare = AtomicFloat()
+
+    init(sampleRate: Double) {
+        left = Channel(rate: sampleRate)
+        right = left
+        blockFrames = max(1, Int((sampleRate / 10).rounded()))
+    }
+
+    var value: Double? {
+        let power = meanSquare.load()
+        guard power.isFinite, power > 1e-12 else { return nil }
+        return -0.691 + 10 * log10(Double(power))
+    }
+
+    func process(_ first: UnsafePointer<Float>, _ second: UnsafePointer<Float>?, count: Int) {
+        for index in 0..<count {
+            energy += left.energy(first[index])
+            if let second { energy += right.energy(second[index]) }
+            frames += 1
+            if frames == blockFrames {
+                completed += 1
+                if completed >= 4 {
+                    let sum = previous.0 + previous.1 + previous.2 + energy
+                    meanSquare.store(Float(sum / Double(4 * blockFrames)))
+                }
+                previous = (previous.1, previous.2, energy)
+                frames = 0
+                energy = 0
+            }
+        }
     }
 }

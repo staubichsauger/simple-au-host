@@ -42,6 +42,7 @@ extension MultiTrackAudioHostController {
         private let renderTelemetry = RenderTelemetry()
         private let liveStateMutatedFlag = AtomicCounter()
         private var initialPluginStateDigests: [Data]?
+        private let loudness: MomentaryLoudness?
         private let targetInputTrimGain: AtomicFloat
         private let targetMuteGain: AtomicFloat
         private var inputTrimSmoother: RealtimeGainSmoother
@@ -64,6 +65,7 @@ extension MultiTrackAudioHostController {
         ) throws {
             self.configuration = configuration
             self.sampleRate = sampleRate
+            loudness = configuration.latencyClass == .broadcast ? MomentaryLoudness(sampleRate: sampleRate) : nil
             self.processingFrames = configuration.latencyClass == .realtime
                 ? hardwareBufferSize
                 : max(hardwareBufferSize, internalBufferFrames)
@@ -170,7 +172,8 @@ extension MultiTrackAudioHostController {
                 outputPeakLeft: outputPeakCh1.exchange(0),
                 outputPeakRight: isStereo ? outputPeakCh2.exchange(0) : nil,
                 inputClipped: inputClipLatched.load() != 0,
-                outputClipped: outputClipLatched.load() != 0
+                outputClipped: outputClipLatched.load() != 0,
+                momentaryLUFS: loudness?.value
             )
         }
 
@@ -696,6 +699,7 @@ extension MultiTrackAudioHostController {
             }
 
             let isStereo = channel2 != nil
+            defer { loudness?.process(channel1, channel2, count: frameCount) }
             let isSteady = muteSmoother.prepare(targetGain: targetMuteGain.load())
             var peak1: Float = 0
             var peak2: Float = 0

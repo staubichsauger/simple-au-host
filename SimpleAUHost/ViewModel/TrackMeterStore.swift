@@ -82,6 +82,7 @@ struct TrackMeterState: Equatable {
     var outputRight: TrackChannelMeterState?
     var inputClipped = false
     var outputClipped = false
+    var momentaryLUFS: Double?
 
     static func silent(channelCount: Int) -> TrackMeterState {
         let isStereo = channelCount >= 2
@@ -132,6 +133,7 @@ struct TrackMeterState: Equatable {
     }
 
     mutating func update(with sample: RawTrackMeterSample, deltaTime: Double) {
+        momentaryLUFS = sample.momentaryLUFS
         inputLeft.update(withLinearPeak: sample.inputPeakLeft, deltaTime: deltaTime)
         if let rightPeak = sample.inputPeakRight {
             var right = inputRight ?? TrackChannelMeterState()
