@@ -61,6 +61,8 @@ Companion changes stay in sync with the app—press `⌘S` in SimpleAUHost if yo
 
 | Action | What it does |
 | --- | --- |
+| **Start Recording** | Starts one MP3 per armed, enabled track while the engine is running. |
+| **Stop Recording** | Ends the take and keeps the engine running. |
 | **Set Tune On/Off** | Enables or bypasses all recognized tuning plugins. |
 | **Toggle Tune On/Off** | Flips the current global tune state. |
 | **Set Staged Key** | Stages a full root + scale without applying it yet. |
@@ -78,6 +80,7 @@ Use feedbacks to style buttons from SimpleAUHost's real state instead of guessin
 
 - **Tune enabled**
 - **Engine running**
+- **Recording Active** / **Recording Error**
 - **Staged key differs from applied key**
 - **Staged note letter** / **Staged accidental** / **Staged scale mode**
 - **Active key**
@@ -89,6 +92,9 @@ Use feedbacks to style buttons from SimpleAUHost's real state instead of guessin
 | --- | --- |
 | `$(simpleauhost:session_name)` | Current show name (includes the unsaved marker if modified) |
 | `$(simpleauhost:status_message)` | Latest app status message |
+| `$(simpleauhost:recording_active)` | Whether audio is being captured |
+| `$(simpleauhost:recording_duration)` | Elapsed time in HH:MM:SS |
+| `$(simpleauhost:recording_error)` | Failure message, empty on success |
 | `$(simpleauhost:engine_running)` | Whether the audio engine is running |
 | `$(simpleauhost:tune_enabled)` | Global tune on/off state |
 | `$(simpleauhost:active_key_title)` | Currently active key |
@@ -117,12 +123,16 @@ Custom scripts and other control surfaces on the same Mac can talk directly to `
 | `GET` | `/api/v1/health` | Versioned health check |
 | `GET` | `/api/v1/state` | Full engine, tuning, and setlist state |
 
+The state includes `recording.active`, `recording.duration` and an optional `recording.error`. Starting a take is asynchronous. Wait for active feedback to confirm the files have opened.
+
 ### Action endpoints
 
 All `POST` requests must include `Content-Type: application/json`, even when the body is `{}`.
 
 | Method | Path | JSON body |
 | --- | --- | --- |
+| `POST` | `/api/v1/actions/recording/start` | `{}` |
+| `POST` | `/api/v1/actions/recording/stop` | `{}` |
 | `POST` | `/api/v1/actions/tune/enabled` | `{"enabled":true}` |
 | `POST` | `/api/v1/actions/tune/toggle-enabled` | `{}` |
 | `POST` | `/api/v1/actions/tune/staged-key` | `{"root":"c#","scaleMode":"major"}` |

@@ -10,6 +10,8 @@ The module connects to SimpleAUHost's local HTTP API (`http://127.0.0.1:52719`) 
 
 ## Capabilities
 
+**Start Recording** and **Stop Recording** control the tracks armed in Rack. Use **Recording Active** and **Recording Error** for feedback and `recording_active`, `recording_duration`, and `recording_error` for button text.
+
 - **Actions:** Tune on/off, tune toggle, set note letter, set accidental, set scale mode, stage root + scale, apply staged key, key panic, next song, previous song.
 - **Feedbacks:** Tune enabled, engine running, staged key differs from applied key, staged note letter / accidental / scale mode, active key, previous song key, next song key.
 - **Variables:** `session_name`, `status_message`, `engine_running`, `tune_enabled`, `active_key_title`, `applied_key_title`, `staged_key_title`, `staged_note_letter`, `staged_accidental`, `staged_scale_mode`, `selected_song_title`, `previous_song_key_title`, `next_song_key_title`, `song_position`, `song_count` (all under the `simpleauhost:` prefix).

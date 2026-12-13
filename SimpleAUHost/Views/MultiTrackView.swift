@@ -140,6 +140,7 @@ struct MultiTrackView: View {
 
             HStack(spacing: 10) {
                 engineStatusView
+                RecordingTransport(viewModel: viewModel)
                 if selectedTab == .rack {
                     Button {
                         showsEmbeddedPluginPane.toggle()
@@ -392,7 +393,13 @@ struct MultiTrackView: View {
             .init(
                 hasUnsavedChanges: { viewModel.hasUnsavedChangesIncludingLivePlugins() },
                 documentName: { viewModel.currentSessionName },
-                save: { saveCurrentSessionForClose() }
+                save: { saveCurrentSessionForClose() },
+                finishRecordingIfNeeded: { completion in
+                    guard viewModel.recordingPhase != .idle else { return false }
+                    viewModel.stopRecording()
+                    viewModel.controller.recorder.finishBeforeExit(completion)
+                    return true
+                }
             )
         )
     }

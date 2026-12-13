@@ -7,10 +7,12 @@ final class AppCloseCoordinator: NSObject, ObservableObject, NSWindowDelegate {
         let hasUnsavedChanges: () -> Bool
         let documentName: () -> String
         let save: () -> Bool
+        let finishRecordingIfNeeded: (@escaping @MainActor @Sendable () -> Void) -> Bool
     }
 
     private weak var observedWindow: NSWindow?
     private var allowsNextWindowClose = false
+    private var isFinishingRecording = false
     private var handler: Handler?
 
     func updateHandler(_ handler: Handler?) {
@@ -43,14 +45,24 @@ final class AppCloseCoordinator: NSObject, ObservableObject, NSWindowDelegate {
             return true
         }
 
-        return confirmClose()
+        guard !isFinishingRecording, confirmSessionChanges() else { return false }
+        isFinishingRecording = handler?.finishRecordingIfNeeded { [weak self] in
+            self?.isFinishingRecording = false
+            self?.closeWindowAfterConfirmation()
+        } ?? false
+        return !isFinishingRecording
     }
 
     func confirmApplicationTermination() -> NSApplication.TerminateReply {
-        confirmClose() ? .terminateNow : .terminateCancel
+        guard !isFinishingRecording, confirmSessionChanges() else { return .terminateCancel }
+        isFinishingRecording = handler?.finishRecordingIfNeeded { [weak self] in
+            self?.isFinishingRecording = false
+            NSApp.reply(toApplicationShouldTerminate: true)
+        } ?? false
+        return isFinishingRecording ? .terminateLater : .terminateNow
     }
 
-    private func confirmClose() -> Bool {
+    private func confirmSessionChanges() -> Bool {
         guard let handler, handler.hasUnsavedChanges() else {
             return true
         }
