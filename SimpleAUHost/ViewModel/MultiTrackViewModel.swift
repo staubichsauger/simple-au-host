@@ -58,6 +58,13 @@ final class MultiTrackViewModel: ObservableObject {
     @Published var broadcastPrerollMultiplier = DefaultBufferSizes.broadcastPrerollMultiplier
     @Published var tracks: [MultiTrackTrackConfiguration] = []
     @Published var isRunning = false
+    private let recordingDefaults: UserDefaults
+    @Published var recordingSettings: RecordingSettings {
+        didSet { recordingSettings.save(to: recordingDefaults) }
+    }
+    @Published var recordingPhase: RecordingPhase = .idle
+    @Published var recordingError: String?
+    @Published var lastRecordingFolder: URL?
     @Published var isBusy = false
     @Published var statusMessage = "Ready."
     @Published private(set) var embeddedPluginEditorSession: MultiTrackAudioHostController.HostedPluginEditorSession?
@@ -145,6 +152,8 @@ final class MultiTrackViewModel: ObservableObject {
         churchToolsTokenStorage: ChurchToolsTokenStorage = ChurchToolsKeychainStore(),
         churchToolsURLSession: URLSession = .shared
     ) {
+        recordingDefaults = userDefaults
+        recordingSettings = RecordingSettings.load(from: userDefaults)
         self.startupPreferencesStore = StartupPreferencesStore(userDefaults: userDefaults)
         self.churchToolsPreferencesStore = ChurchToolsPreferencesStore(
             userDefaults: userDefaults,
@@ -760,6 +769,7 @@ final class MultiTrackViewModel: ObservableObject {
     ) {
         guard !isStoppingEngine else { return }
         isStoppingEngine = true
+        stopRecording()
         clearEmbeddedPluginEditor()
         controller.closePluginEditorWindows()
         audioDropoutMonitorTask?.cancel()

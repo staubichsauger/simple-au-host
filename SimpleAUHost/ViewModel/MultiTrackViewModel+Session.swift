@@ -355,7 +355,10 @@ extension MultiTrackViewModel {
                 latencyClass: track.latencyClass,
                 tuneStrength: track.tuneStrength,
                 plugins: plugins,
-                isEnabled: track.isEnabled
+                isEnabled: track.isEnabled,
+                recordingSource: track.recordingSource,
+                isRecordArmed: track.isRecordArmed,
+                recordingBitrate: track.recordingBitrate
             )
         }
     }

@@ -147,6 +147,8 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     /// units and workers are stopped before `stop()` mutates the collections.
     private let runtimeStateLock = NSLock()
     private let lifecycleQueue = DispatchQueue(label: "SimpleAUHost.MultiTrackAudioHostController.lifecycle")
+    let recorder = MP3Recorder()
+    var recordingSampleRate: Double { lifecycleQueue.sync { activeSampleRate } }
     private let deviceObserver = AudioHardwareChangeObserver()
     private var stagedOutputWakeup = AudioWorkerWakeup()
     private var stagedOutputExitGroup = DispatchGroup()
@@ -673,6 +675,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
     }
 
     private func beginStopOnLifecycleQueue() {
+        recorder.stop()
         isAcceptingEditorsFlag.store(0)
         requestBufferedWorkersStop()
         requestStagedOutputWorkerStop()
@@ -1118,6 +1121,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
             return status
         }
 
+        recorder.input.capture(captureBufferList, frames: inNumberFrames)
         for runtime in realtimeTrackRuntimes {
             let inputStart = runtime.inputStartChannelOffset
             guard inputStart < captureBufferList.count,
@@ -1201,6 +1205,7 @@ final class MultiTrackAudioHostController: @unchecked Sendable {
         for runtime in realtimeTrackRuntimes {
             runtime.mixRealtimeOutput(into: outputBuffers, hardwareFrames: frameCount)
         }
+        recorder.output.capture(outputBuffers, frames: inNumberFrames)
         if !stagedOutputGroups.isEmpty {
             stagedOutputWakeup.signal()
         }

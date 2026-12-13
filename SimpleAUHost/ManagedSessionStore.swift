@@ -61,6 +61,25 @@ enum SAHManagedSessionStore {
         )
     }
 
+    static func createRecordingDirectory(rootDirectoryURL: URL? = nil, destination: URL? = nil) throws -> URL {
+        let recordings: URL
+        if let destination {
+            // A disconnected external volume must not silently redirect the take.
+            recordings = destination
+        } else {
+            let root = try storageRootDirectoryURL(rootDirectoryURL: rootDirectoryURL, fileManager: .default)
+            recordings = root.appendingPathComponent("Recordings", isDirectory: true)
+            try FileManager.default.createDirectory(at: recordings, withIntermediateDirectories: true)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let name = formatter.string(from: Date()) + "_" + UUID().uuidString.prefix(8)
+        let take = recordings.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: take, withIntermediateDirectories: false)
+        return take
+    }
+
     static func managedSessions(
         rootDirectoryURL: URL? = nil,
         fileManager: FileManager = .default
