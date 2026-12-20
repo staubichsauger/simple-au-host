@@ -4,13 +4,17 @@ struct RecordingTransport: View {
     @ObservedObject var viewModel: MultiTrackViewModel
     @State private var showsError = false
 
+    private var canStartRecording: Bool {
+        viewModel.isRunning && !viewModel.isBusy && viewModel.hasArmedTracks
+    }
+
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             if let error = viewModel.recordingError {
                 Button { showsError = true } label: {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(StudioTheme.warning)
                 }
+                .buttonStyle(StudioIconButtonStyle(size: 24, tint: StudioTheme.warning))
                 .help(error)
                 .alert("Recording failed", isPresented: $showsError) {
                     Button("Dismiss") { viewModel.recordingError = nil }
@@ -21,35 +25,66 @@ struct RecordingTransport: View {
                 Button {
                     do { try viewModel.startRecording() } catch { viewModel.recordingError = error.localizedDescription }
                 } label: {
-                    Label("REC", systemImage: "record.circle")
-                        .foregroundStyle(StudioTheme.danger)
+                    HStack(spacing: 4) {
+                        Image(systemName: "record.circle")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("REC")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
+                            .fill(canStartRecording ? StudioTheme.danger.opacity(0.18) : StudioTheme.control)
+                    )
+                    .foregroundStyle(canStartRecording ? StudioTheme.danger : StudioTheme.mutedText)
+                    .contentShape(Rectangle())
                 }
-                .disabled(!viewModel.isRunning || viewModel.isBusy || !viewModel.hasArmedTracks)
+                .buttonStyle(.plain)
+                .disabled(!canStartRecording)
+                .opacity(canStartRecording ? 1 : 0.6)
                 .help("Start the engine and arm tracks in Rack to record MP3s")
             case .starting, .active:
                 Button { viewModel.stopRecording() } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "stop.fill")
+                            .font(.system(size: 9, weight: .bold))
                         TimelineView(.periodic(from: .now, by: 1)) { _ in
                             Text(viewModel.recordingPhase == .starting ? "Starting…" : viewModel.recordingSnapshot.duration)
+                                .font(.system(size: 11, weight: .semibold))
                                 .monospacedDigit()
                         }
                     }
-                    .foregroundStyle(StudioTheme.danger)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
+                            .fill(StudioTheme.danger)
+                    )
+                    .foregroundStyle(Color.white)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .help("Stop Recording")
             case .finishing:
                 Text("Saving…")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(StudioTheme.secondaryText)
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
+                            .fill(StudioTheme.control)
+                    )
             }
             if let folder = viewModel.lastRecordingFolder {
                 Button { NSWorkspace.shared.open(folder) } label: {
                     Image(systemName: "folder")
                 }
+                .buttonStyle(StudioIconButtonStyle(size: 24))
                 .help("Open \(folder.path)")
             }
         }
-        .font(.system(size: 11, weight: .semibold))
         .fixedSize()
-        .buttonStyle(.plain)
     }
 }

@@ -289,15 +289,17 @@ struct RackTabView: View {
                     .help(value.isRecordArmed ? "Disarm Recording" : "Arm for Recording")
                 }
                 .disabled(!value.isEnabled || viewModel.recordingPhase != .idle)
-                rackRoutingRow(label: "MP3") {
-                    StudioInlinePicker(
-                        options: [nil] + RecordingSettings.bitrates.map(Optional.some),
-                        selection: track.recordingBitrate,
-                        title: { recordingBitrateTitle($0) }
-                    )
-                    .help("Use Setup defaults or override this track’s bitrate")
+                if value.isRecordArmed {
+                    rackRoutingRow(label: "MP3") {
+                        StudioInlinePicker(
+                            options: [nil] + RecordingSettings.bitrates.map(Optional.some),
+                            selection: track.recordingBitrate,
+                            title: { recordingBitrateTitle($0) }
+                        )
+                        .help("Use Setup defaults or override this track’s bitrate")
+                    }
+                    .disabled(!value.isEnabled || viewModel.recordingPhase != .idle)
                 }
-                .disabled(!value.isEnabled || viewModel.recordingPhase != .idle)
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 10)

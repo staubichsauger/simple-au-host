@@ -17,6 +17,8 @@ struct RecordingSettingsView: View {
                         .pickerStyle(.segmented)
                         .fixedSize()
                         Text(modeHint)
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.mutedText)
                     }
                 }
                 if settings.mode == .vbr {
@@ -30,6 +32,8 @@ struct RecordingSettingsView: View {
                             .labelsHidden()
                             .fixedSize()
                             Text("≈ \(Int((Double(settings.bitrate) * 0.45).rounded())) MB per track per hour")
+                                .font(.system(size: 11))
+                                .foregroundStyle(StudioTheme.mutedText)
                         }
                     }
                 }
@@ -42,6 +46,8 @@ struct RecordingSettingsView: View {
                         .labelsHidden()
                         .fixedSize()
                         Text(settings.stereo == .mono ? "Mix stereo tracks down to mono" : "Mono tracks stay mono")
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.mutedText)
                     }
                 }
                 StudioFormRow("Sample rate") {
@@ -58,6 +64,8 @@ struct RecordingSettingsView: View {
                         Stepper("\(settings.gainDB) dB", value: $settings.gainDB, in: -24...12)
                             .fixedSize()
                         Text(settings.gainDB > 0 ? "Positive gain can cause clipping" : "Applies only to recorded files")
+                            .font(.system(size: 11))
+                            .foregroundStyle(settings.gainDB > 0 ? StudioTheme.warning : StudioTheme.mutedText)
                     }
                 }
                 filterRow("Low-pass", value: $settings.lowPass, range: 5000...(settings.sampleRate == 32000 ? 16000 : 20500), automatic: true)
@@ -69,7 +77,11 @@ struct RecordingSettingsView: View {
                         }
                         .labelsHidden()
                         .fixedSize()
-                        if settings.scheduling == .adaptive { Text("Boost priority when buffers exceed 50%") }
+                        if settings.scheduling == .adaptive {
+                            Text("Boost priority when buffers exceed 50%")
+                                .font(.system(size: 11))
+                                .foregroundStyle(StudioTheme.mutedText)
+                        }
                     }
                 }
             }
@@ -93,7 +105,11 @@ struct RecordingSettingsView: View {
         StudioFormRow("Save takes in") {
             HStack(spacing: 8) {
                 let path = settings.directory?.path ?? "~/Music/SAH/Recordings"
-                Text(path).lineLimit(1).truncationMode(.middle).help(path)
+                Text(path)
+                    .foregroundStyle(StudioTheme.strongText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(path)
                 Button("Choose…") {
                     let panel = NSOpenPanel()
                     panel.canChooseDirectories = true
@@ -103,8 +119,10 @@ struct RecordingSettingsView: View {
                     panel.prompt = "Choose"
                     if panel.runModal() == .OK { settings.directory = panel.url }
                 }
+                .buttonStyle(StudioSecondaryButtonStyle())
                 if settings.directory != nil {
                     Button("Use Default") { settings.directory = nil }
+                        .buttonStyle(StudioSecondaryButtonStyle())
                 }
             }
         }
@@ -119,6 +137,8 @@ struct RecordingSettingsView: View {
                 .labelsHidden()
                 .fixedSize()
                 Text(hint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(StudioTheme.mutedText)
             }
         }
     }
