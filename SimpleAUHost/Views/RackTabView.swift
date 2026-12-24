@@ -158,6 +158,14 @@ struct RackTabView: View {
                 .buttonStyle(StudioIconButtonStyle())
                 .help("Open in Separate Window")
                 .disabled(!canPopOutInspector)
+
+                Button {
+                    showsEmbeddedPluginPane = false
+                } label: {
+                    Image(systemName: "sidebar.right")
+                }
+                .buttonStyle(StudioIconButtonStyle())
+                .help("Hide Inspector (⌥⌘I)")
             }
             .padding(.horizontal, 12)
             .frame(height: 40)

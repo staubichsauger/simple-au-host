@@ -20,7 +20,7 @@ struct MultiTrackView: View {
     let closeCoordinator: AppCloseCoordinator
     @State private var selectedTab: MultiTrackWorkspaceTab = .rack
     @State private var showsDiagnostics = true
-    @State private var showsEmbeddedPluginPane = true
+    @AppStorage("rackInspectorVisible") private var showsEmbeddedPluginPane = true
     @State private var pendingSessionLoadRequest: PendingSessionLoadRequest?
     @State private var showsNewSessionConfirmation = false
     @State private var tuningPopoutPanel: NSPanel?
@@ -133,14 +133,17 @@ struct MultiTrackView: View {
             HStack(spacing: 10) {
                 sessionTitleView
                 sessionFileActions
+                    .preventsWindowDrag()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             workspaceTabButtons
+                .preventsWindowDrag()
 
             HStack(spacing: 10) {
                 engineStatusView
                 RecordingTransport(viewModel: viewModel)
+                    .preventsWindowDrag()
                 if selectedTab == .rack {
                     Button {
                         showsEmbeddedPluginPane.toggle()
@@ -148,9 +151,12 @@ struct MultiTrackView: View {
                         Image(systemName: "sidebar.right")
                     }
                     .buttonStyle(StudioIconButtonStyle(isActive: showsEmbeddedPluginPane))
-                    .help(showsEmbeddedPluginPane ? "Hide Inspector" : "Show Inspector")
+                    .preventsWindowDrag()
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                    .help(showsEmbeddedPluginPane ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)")
                 }
                 startStopButton
+                    .preventsWindowDrag()
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
