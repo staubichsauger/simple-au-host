@@ -133,10 +133,12 @@ struct MultiTrackView: View {
             HStack(spacing: 10) {
                 sessionTitleView
                 sessionFileActions
+                    .preventsWindowDrag()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             workspaceTabButtons
+                .preventsWindowDrag()
 
             HStack(spacing: 10) {
                 engineStatusView
@@ -147,10 +149,12 @@ struct MultiTrackView: View {
                         Image(systemName: "sidebar.right")
                     }
                     .buttonStyle(StudioIconButtonStyle(isActive: showsEmbeddedPluginPane))
+                    .preventsWindowDrag()
                     .keyboardShortcut("i", modifiers: [.command, .option])
                     .help(showsEmbeddedPluginPane ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)")
                 }
                 startStopButton
+                    .preventsWindowDrag()
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }

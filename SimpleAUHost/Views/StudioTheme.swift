@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - Tokens
@@ -320,5 +321,32 @@ struct StudioInlinePicker<Value: Hashable>: View {
         .menuIndicator(.visible)
         .tint(tint)
         .fixedSize()
+    }
+}
+
+// MARK: - Title bar controls
+
+extension View {
+    /// Keeps a control inside the title bar area from starting a window drag. Without this, a click
+    /// with slight pointer movement drags the window, and macOS restores a snapped window's old size.
+    func preventsWindowDrag() -> some View {
+        background(WindowDragBlocker())
+    }
+}
+
+private struct WindowDragBlocker: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = BlockerControl()
+        view.setAccessibilityElement(false)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    /// Must be an `NSControl`: AppKit leaves controls out of the title bar's drag region, but ignores
+    /// `mouseDownCanMoveWindow` on a plain `NSView` there. SwiftUI still handles the clicks.
+    private final class BlockerControl: NSControl {
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
