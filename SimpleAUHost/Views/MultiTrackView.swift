@@ -20,7 +20,7 @@ struct MultiTrackView: View {
     let closeCoordinator: AppCloseCoordinator
     @State private var selectedTab: MultiTrackWorkspaceTab = .rack
     @State private var showsDiagnostics = true
-    @State private var showsEmbeddedPluginPane = true
+    @AppStorage("rackInspectorVisible") private var showsEmbeddedPluginPane = true
     @State private var pendingSessionLoadRequest: PendingSessionLoadRequest?
     @State private var showsNewSessionConfirmation = false
     @State private var tuningPopoutPanel: NSPanel?
@@ -150,7 +150,8 @@ struct MultiTrackView: View {
                     }
                     .buttonStyle(StudioIconButtonStyle(isActive: showsEmbeddedPluginPane))
                     .preventsWindowDrag()
-                    .help(showsEmbeddedPluginPane ? "Hide Inspector" : "Show Inspector")
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                    .help(showsEmbeddedPluginPane ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)")
                 }
                 startStopButton
                     .preventsWindowDrag()
