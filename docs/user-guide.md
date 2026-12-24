@@ -63,6 +63,7 @@ If validation fails when you press **Play**, SimpleAUHost shows the full list of
 | `⌘S` | Save show |
 | `⇧⌘S` | Save show as… |
 | `⌘T` | Add track *(in Rack, while stopped)* |
+| `⌥⌘I` | Show or hide the inspector *(in Rack)* |
 | `⌘↩` | Apply staged key |
 
 ---
@@ -202,8 +203,9 @@ From the inspector header, you can:
 
 - Switch between the **Plugin Editor** (dial icon) and compact **Tune Control** (tuning-fork icon).
 - Pop out either the plugin editor or Tune Control into its own floating window.
+- Hide the inspector to give the rack the full window width.
 
-Use the sidebar button in the top bar to show or hide the inspector. Any parameter tweaks you make in a live editor are automatically captured when you save the show or a preset.
+Use the sidebar button in the top bar (or press `⌥⌘I`) to show or hide the inspector. The app remembers your choice the next time it opens. Any parameter tweaks you make in a live editor are automatically captured when you save the show or a preset.
 
 ### Copy, paste, and presets
 
