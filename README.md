@@ -86,6 +86,23 @@ Set SimpleAUHost to open directly into **Perform**, load your show automatically
 
 Turn on **Open as template** for a trusted master show: operators get the exact routing and plugins every week, update the setlist, and save a separate dated copy—without ever overwriting the original.
 
+### Record individual tracks
+
+1. In **Rack**, select **Pre-FX** for the raw hardware input (for example, FOH) or **Post-FX** for the processed output (for example, broadcast). Click **R** on each enabled track you want to record. Save the show to remember these choices.
+2. Start the engine and click **REC** in the top bar. The red timer stops the take without stopping the engine. Stopping the engine also ends the take.
+3. Click the folder icon to open the take. Each track gets its own MP3. Existing processing latency is preserved.
+
+**Setup → Recording** stores preferences on this Mac. The defaults are 320 kbps CBR (about 144 MB per track per hour), algorithm quality 2, joint stereo, automatic sample rate, unity gain and adaptive scheduling. Takes go under `~/Music/SAH/Recordings/` unless you choose another folder. A missing custom folder produces a recording error.
+
+- **CBR** uses a fixed bitrate. **ABR** targets an average bitrate. **VBR** uses a quality target from 0 (highest) to 9 (smallest). Algorithm quality controls encoding effort separately.
+- **Rack → MP3** follows Setup by default. Choose a bitrate to override one track. In ABR mode this changes the average target. In VBR mode that track switches to CBR. Overrides are saved with the show.
+- Recording gain, filters, channel mode and sample rate affect the MP3 files only. Mono tracks stay mono. Automatic sample rate preserves 32, 44.1 and 48 kHz inputs. It uses 44.1 kHz for 88.2 and 176.4 kHz inputs and 48 kHz for other rates. LAME rounds custom filter cutoffs to its available frequency bands.
+- Settings are locked during a take. You can change them between takes while the audio engine runs.
+
+With adaptive scheduling the MP3 encoder uses Background QoS to favor efficiency cores on Apple silicon. macOS chooses the actual cores. If any recording buffer exceeds 50% capacity, the encoder switches to Utility QoS until all buffers are at or below 25%. Live audio priorities stay unchanged.
+
+If a recording buffer overflows or a file fails, recording stops and a warning appears next to **REC**. Click it for details. Check the files before relying on an incomplete take.
+
 ### Bitfocus Companion & Stream Deck
 
 SimpleAUHost runs a built-in local API (`http://127.0.0.1:52719`) and ships with a dedicated **Bitfocus Companion** module. Adjust input trim, mute tracks, and clear clip indicators. Control tune on/off, key staging, Panic, and next/previous song straight from a Stream Deck, with live feedback and variables mirroring the app.
@@ -115,6 +132,8 @@ All shows and presets are stored in your Music folder as human-readable JSON:
 ## License & Trademarks
 
 Copyright © 2026 Tim Schweikert.
+
+MP3 encoding uses [LAME](https://lame.sourceforge.io/) 4.1 ([LGPL v2 or later](Vendor/LAME-COPYING.txt)). The encoder source is included in this repository.
 
 SimpleAUHost (including its Companion module) is free software licensed under the [GNU General Public License v3.0](LICENSE) or later. Commercial use is permitted; if you distribute the software or a modified version, you must share the corresponding source under the same license.
 

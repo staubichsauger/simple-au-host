@@ -72,11 +72,17 @@ struct PerformTabView: View {
                     LoudnessReadout(trackID: track.id, meterStore: viewModel.meterStore)
                 }
 
+                if track.isEnabled && track.isRecordArmed {
+                    recordBadge(for: track)
+                }
+
                 muteButton(for: track)
 
                 if viewModel.trackHasConfiguredTuneInsert(track) {
                     // Select one picker from the pane width instead of measuring both on every update.
-                    let availableWidth = paneWidth - (track.latencyClass == .broadcast ? 88 : 0)
+                    let reservedWidth: CGFloat = (track.latencyClass == .broadcast ? 88 : 0)
+                        + (track.isEnabled && track.isRecordArmed ? 42 : 0)
+                    let availableWidth = paneWidth - reservedWidth
                     if availableWidth >= 600 {
                         speedPicker(for: track).pickerStyle(.segmented).fixedSize()
                     } else {
@@ -103,6 +109,27 @@ struct PerformTabView: View {
         }
         .padding(.vertical, 9)
         .overlay(alignment: .bottom) { Hairline() }
+    }
+
+    private func recordBadge(for track: MultiTrackTrackConfiguration) -> some View {
+        let isRecording: Bool = switch viewModel.recordingPhase {
+        case .starting, .active: true
+        case .idle, .finishing: false
+        }
+        return Text("REC")
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(isRecording ? StudioTheme.danger : StudioTheme.danger.opacity(0.18))
+            )
+            .foregroundStyle(isRecording ? Color.white : StudioTheme.danger)
+            .help(
+                isRecording
+                    ? "Recording (\(track.recordingSource.rawValue))"
+                    : "Armed for recording (\(track.recordingSource.rawValue)) — configure in Rack"
+            )
     }
 
     private func muteButton(for track: MultiTrackTrackConfiguration) -> some View {
