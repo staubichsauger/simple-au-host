@@ -6,7 +6,7 @@ For installation, a suggested Stream Deck layout, operating workflow, HTTP API r
 
 ## How it works
 
-The module connects to SimpleAUHost's local HTTP API (`http://127.0.0.1:52719`) on the same Mac. Track controls work without a tuning plugin. Live tuning actions control **Waves Tune Real-Time** and **Simple Live Tune** through the app.
+The module connects to SimpleAUHost's local HTTP API (`http://127.0.0.1:52719`) on the same Mac, or to a Mac on the network using the access token from **Setup > Companion**. Track controls work without a tuning plugin. Live tuning actions control **Waves Tune Real-Time** and **Simple Live Tune** through the app.
 
 ## Track controls
 

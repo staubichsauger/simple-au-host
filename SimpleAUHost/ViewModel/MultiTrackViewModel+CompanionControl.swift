@@ -171,6 +171,120 @@ extension MultiTrackViewModel {
         }
     }
 
+    private static let allowsCompanionNetworkAccessKey = "companion.allowsNetworkAccess"
+    private static let selectedCompanionInterfacesKey = "companion.selectedInterfaces"
+
+    /// Restores the network setting. The Keychain is read only when access was enabled;
+    /// without a usable token the API stays limited to this Mac.
+    func loadPersistedCompanionNetworkAccess() {
+        selectedCompanionInterfaces = companionUserDefaults
+            .dictionary(forKey: Self.selectedCompanionInterfacesKey) as? [String: String] ?? [:]
+        guard companionUserDefaults.bool(forKey: Self.allowsCompanionNetworkAccessKey) else { return }
+        do {
+            let token = try companionTokenStorage.loadToken()
+            guard !token.isEmpty else {
+                companionNetworkError = "The access token is missing. Turn network access on again to create one."
+                return
+            }
+            companionNetworkToken = token
+            allowsCompanionNetworkAccess = true
+        } catch {
+            companionNetworkError = "Could not read the access token from Keychain. Network access is off."
+        }
+    }
+
+    func setAllowsCompanionNetworkAccess(_ isAllowed: Bool) {
+        guard isAllowed != allowsCompanionNetworkAccess else { return }
+        if isAllowed {
+            do {
+                var token = try companionTokenStorage.loadToken()
+                if token.isEmpty {
+                    token = try CompanionControlAccess.generateToken()
+                    try companionTokenStorage.saveToken(token)
+                }
+                companionNetworkToken = token
+            } catch {
+                companionNetworkError = "Could not store the access token in Keychain. Network access is off."
+                return
+            }
+        } else {
+            companionNetworkToken = ""
+        }
+        companionNetworkError = nil
+        allowsCompanionNetworkAccess = isAllowed
+        companionUserDefaults.set(isAllowed, forKey: Self.allowsCompanionNetworkAccessKey)
+        updateCompanionNetworkMonitoring()
+
+        // With a single network there is nothing to choose between.
+        if isAllowed, companionNetworkInterfaces.count == 1,
+           companionUserDefaults.object(forKey: Self.selectedCompanionInterfacesKey) == nil {
+            setCompanionInterface(companionNetworkInterfaces[0].id, isSelected: true)
+        }
+    }
+
+    func regenerateCompanionNetworkToken() {
+        guard allowsCompanionNetworkAccess else { return }
+        do {
+            let token = try CompanionControlAccess.generateToken()
+            try companionTokenStorage.saveToken(token)
+            companionNetworkToken = token
+            companionNetworkError = nil
+            refreshCompanionNetwork()
+        } catch {
+            companionNetworkError = "Could not store a new access token. The current token still works."
+        }
+    }
+
+    func companionInterfaceName(_ id: String) -> String {
+        guard let name = companionInterfaceNames[id] ?? selectedCompanionInterfaces[id], name != id else { return id }
+        // macOS already appends the BSD name to some adapters.
+        return name.hasSuffix("(\(id))") ? name : "\(name) (\(id))"
+    }
+
+    func setCompanionInterface(_ id: String, isSelected: Bool) {
+        selectedCompanionInterfaces[id] = isSelected ? (companionInterfaceNames[id] ?? id) : nil
+        companionUserDefaults.set(selectedCompanionInterfaces, forKey: Self.selectedCompanionInterfacesKey)
+        refreshCompanionNetwork()
+    }
+
+    /// Follows cable, Wi-Fi, and DHCP changes while network access is on. Each pass
+    /// also reopens selected addresses whose listener failed.
+    func updateCompanionNetworkMonitoring() {
+        companionNetworkMonitorTask?.cancel()
+        companionNetworkMonitorTask = nil
+        refreshCompanionNetwork()
+        guard allowsCompanionNetworkAccess else { return }
+        companionNetworkMonitorTask = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, let self else { return }
+                self.refreshCompanionNetwork()
+            }
+        }
+    }
+
+    func refreshCompanionNetwork() {
+        guard allowsCompanionNetworkAccess else {
+            companionControlServer.updateNetworkAccess(.localOnly, addresses: [])
+            return
+        }
+
+        var interfaces = companionInterfaceSource()
+        let connected = Set(interfaces.map(\.id))
+        interfaces += selectedCompanionInterfaces.keys.sorted()
+            .filter { !connected.contains($0) }
+            .map { CompanionNetworkInterface(id: $0, addresses: []) }
+        if interfaces != companionNetworkInterfaces {
+            companionInterfaceNames.merge(CompanionNetworkInterface.displayNames()) { $1 }
+            companionNetworkInterfaces = interfaces
+        }
+
+        companionControlServer.updateNetworkAccess(
+            .network(token: companionNetworkToken),
+            addresses: Set(interfaces.filter { selectedCompanionInterfaces[$0.id] != nil }.flatMap(\.addresses))
+        )
+    }
+
     func startCompanionControlServer() {
         do {
             try companionControlServer.start(
@@ -189,6 +303,11 @@ extension MultiTrackViewModel {
                 stateHandler: { [weak self] state in
                     Task { @MainActor [weak self] in
                         self?.applyCompanionControlServerLifecycleState(state)
+                    }
+                },
+                networkStateHandler: { [weak self] addresses in
+                    Task { @MainActor [weak self] in
+                        self?.companionListeningAddresses = addresses
                     }
                 }
             )
@@ -240,7 +359,10 @@ extension MultiTrackViewModel {
     private func companionControlValidationErrorHTTPResponse(
         for request: CompanionControlHTTPRequest
     ) -> CompanionControlHTTPResponse? {
-        if let host = request.headers["host"]?.lowercased(),
+        // The Host check stops DNS rebinding against the token-free loopback API.
+        // Token-authenticated clients may use any name or address of this Mac.
+        if !request.isTokenAuthenticated,
+           let host = request.headers["host"]?.lowercased(),
            !CompanionControlDefaults.allowedHostHeaderValues.contains(host) {
             return companionControlErrorHTTPResponse(
                 statusCode: 400,

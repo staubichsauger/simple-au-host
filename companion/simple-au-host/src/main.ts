@@ -11,6 +11,7 @@ import https from 'node:https'
 interface ModuleConfig {
 	host: string
 	port: number
+	token?: string
 }
 
 interface SimpleAUHostKeyState {
@@ -183,6 +184,12 @@ function keyMatches(
 		&& key.scaleMode === scaleMode
 }
 
+class UnauthorizedError extends Error {
+	constructor() {
+		super('Access token missing or wrong. Copy it from Setup > Companion in SimpleAUHost.')
+	}
+}
+
 class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 	private static readonly requestTimeoutMs = 3000
 	private static readonly pollIntervalMs = 250
@@ -242,6 +249,14 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 				min: 1,
 				max: 65535,
 				default: 52719,
+			},
+			{
+				type: 'textinput',
+				id: 'token',
+				label: 'Access Token (only when SimpleAUHost runs on another computer)',
+				tooltip: 'Copy it from Setup > Companion in SimpleAUHost.',
+				width: 12,
+				default: '',
 			},
 		]
 	}
@@ -939,7 +954,10 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 				return
 			}
 			this.state = null
-			this.updateStatus(InstanceStatus.Disconnected, this.describeError(error))
+			this.updateStatus(
+				error instanceof UnauthorizedError ? InstanceStatus.AuthenticationFailure : InstanceStatus.Disconnected,
+				this.describeError(error)
+			)
 			this.updateVariableValues()
 		} finally {
 			this.isPolling = false
@@ -978,7 +996,10 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 			}
 			const message = this.describeError(error)
 			this.log('error', `SimpleAUHost action failed: ${message}`)
-			this.updateStatus(InstanceStatus.UnknownError, message)
+			this.updateStatus(
+				error instanceof UnauthorizedError ? InstanceStatus.AuthenticationFailure : InstanceStatus.UnknownError,
+				message
+			)
 			await this.pollState(generation)
 		}
 	}
@@ -994,6 +1015,15 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 		const transport = url.protocol === 'https:' ? https : http
 		const requestBody = options?.body ? JSON.stringify(options.body) : undefined
 		const method = options?.method ?? 'GET'
+		const token = this.config.token?.trim()
+		const headers: Record<string, string> = {}
+		if (token) {
+			headers.Authorization = `Bearer ${token}`
+		}
+		if (requestBody) {
+			headers['Content-Type'] = 'application/json'
+			headers['Content-Length'] = Buffer.byteLength(requestBody).toString()
+		}
 
 		return await new Promise((resolve, reject) => {
 			let settled = false
@@ -1027,12 +1057,7 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 				url,
 				{
 					method,
-					headers: requestBody
-						? {
-								'Content-Type': 'application/json',
-								'Content-Length': Buffer.byteLength(requestBody).toString(),
-							}
-						: undefined,
+					headers,
 				},
 				(response) => {
 					const chunks: Buffer[] = []
@@ -1069,6 +1094,11 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 						responseEnded = true
 						const rawBody = Buffer.concat(chunks).toString('utf8')
 						const statusCode = response.statusCode ?? 0
+
+						if (statusCode === 401) {
+							fail(new UnauthorizedError())
+							return
+						}
 
 						if (statusCode < 200 || statusCode >= 300) {
 							fail(new Error(`HTTP ${statusCode}${rawBody ? `: ${rawBody}` : ''}`))

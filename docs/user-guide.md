@@ -284,7 +284,7 @@ Always test your actual plugins during a rehearsal with **Show > Diagnostics** o
 
 ### Companion status
 
-**Setup > Companion** shows the local control API endpoint (`http://127.0.0.1:52719`) and its status (**Listening** when ready). See the [Companion & Stream Deck guide](companion.md) for setup instructions.
+**Setup > Companion** shows the local control API endpoint (`http://127.0.0.1:52719`) and its status (**Listening** when ready). Turn on **Allow access from other computers** to control the app from Companion on another computer using an access token, and select which networks it is available on. See the [Companion & Stream Deck guide](companion.md) for setup instructions.
 
 ### ChurchTools
 

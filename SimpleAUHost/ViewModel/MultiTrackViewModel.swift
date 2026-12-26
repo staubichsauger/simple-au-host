@@ -103,6 +103,14 @@ final class MultiTrackViewModel: ObservableObject {
     @Published private(set) var startupSpecificSessionExists = false
     @Published var companionControlEndpointURLString = CompanionControlDefaults.baseURLString
     @Published var companionControlStatus = "Starting…"
+    @Published var allowsCompanionNetworkAccess = false
+    @Published var companionNetworkToken = ""
+    @Published var companionNetworkError: String?
+    /// Connected interfaces plus selected ones that are currently disconnected.
+    @Published var companionNetworkInterfaces: [CompanionNetworkInterface] = []
+    /// Selected BSD names with their display names, so disconnected ones stay recognizable.
+    @Published var selectedCompanionInterfaces: [String: String] = [:]
+    @Published var companionListeningAddresses: Set<String> = []
     @Published var churchToolsBaseURLString = ""
     @Published var churchToolsAPIToken = ""
     @Published var churchToolsCalendarFilterText = ""
@@ -119,7 +127,12 @@ final class MultiTrackViewModel: ObservableObject {
     private let catalog = AudioHostController()
     let controller = MultiTrackAudioHostController()
     let meterStore = TrackMeterStore()
-    let companionControlServer = CompanionControlServer()
+    let companionControlServer: CompanionControlServer
+    let companionUserDefaults: UserDefaults
+    let companionTokenStorage: ChurchToolsTokenStorage
+    let companionInterfaceSource: () -> [CompanionNetworkInterface]
+    var companionInterfaceNames: [String: String] = [:]
+    var companionNetworkMonitorTask: Task<Void, Never>?
     let startupPreferencesStore: StartupPreferencesStore
     let churchToolsPreferencesStore: ChurchToolsPreferencesStore
     let churchToolsURLSession: URLSession
@@ -152,8 +165,18 @@ final class MultiTrackViewModel: ObservableObject {
     init(
         userDefaults: UserDefaults = .standard,
         churchToolsTokenStorage: ChurchToolsTokenStorage = ChurchToolsKeychainStore(),
-        churchToolsURLSession: URLSession = .shared
+        churchToolsURLSession: URLSession = .shared,
+        companionControlServer: CompanionControlServer = CompanionControlServer(),
+        companionTokenStorage: ChurchToolsTokenStorage = ChurchToolsKeychainStore(
+            service: "dev.staubichsauger.SimpleAUHost.companion",
+            account: "networkAccessToken"
+        ),
+        companionInterfaceSource: @escaping () -> [CompanionNetworkInterface] = CompanionNetworkInterface.current
     ) {
+        self.companionInterfaceSource = companionInterfaceSource
+        self.companionControlServer = companionControlServer
+        self.companionUserDefaults = userDefaults
+        self.companionTokenStorage = companionTokenStorage
         recordingDefaults = userDefaults
         recordingSettings = RecordingSettings.load(from: userDefaults)
         self.startupPreferencesStore = StartupPreferencesStore(userDefaults: userDefaults)
@@ -166,7 +189,9 @@ final class MultiTrackViewModel: ObservableObject {
         loadPersistedChurchToolsSettings()
         setupSessionChangeObservers()
         setupPluginRegistrationObserver()
+        loadPersistedCompanionNetworkAccess()
         startCompanionControlServer()
+        updateCompanionNetworkMonitoring()
     }
 
     deinit {
@@ -175,6 +200,7 @@ final class MultiTrackViewModel: ObservableObject {
         startupSessionExistenceTask?.cancel()
         churchToolsRefreshTask?.cancel()
         churchToolsConnectionTestTask?.cancel()
+        companionNetworkMonitorTask?.cancel()
         companionControlServer.stop()
         let controller = controller
         if Thread.isMainThread {

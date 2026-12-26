@@ -5,6 +5,8 @@ struct SetupTabView: View {
     @ObservedObject var viewModel: MultiTrackViewModel
     let chooseStartupSessionPanel: () -> Void
 
+    @State private var isConfirmingTokenReset = false
+
     private var isLocked: Bool { viewModel.isBusy || viewModel.isRunning }
 
     var body: some View {
@@ -283,18 +285,124 @@ struct SetupTabView: View {
 
     private var companionSection: some View {
         StudioSection("Companion") {
-            StudioFormRow("Endpoint") {
-                HStack(spacing: 8) {
-                    StatusDot(color: companionStatusColor)
-                    Text(viewModel.companionControlEndpointURLString)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(StudioTheme.strongText)
-                        .textSelection(.enabled)
-                    Text(viewModel.companionControlStatus)
-                        .font(.system(size: 11))
-                        .foregroundStyle(StudioTheme.mutedText)
-                        .lineLimit(1)
+            VStack(alignment: .leading, spacing: 12) {
+                StudioFormRow("Endpoint") {
+                    HStack(spacing: 8) {
+                        StatusDot(color: companionStatusColor)
+                        Text(viewModel.companionControlEndpointURLString)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(StudioTheme.strongText)
+                            .textSelection(.enabled)
+                        Text(viewModel.companionControlStatus)
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.mutedText)
+                            .lineLimit(1)
+                    }
                 }
+
+                StudioFormRow("Network") {
+                    Toggle(
+                        "Allow access from other computers",
+                        isOn: Binding(
+                            get: { viewModel.allowsCompanionNetworkAccess },
+                            set: { viewModel.setAllowsCompanionNetworkAccess($0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                }
+
+                if let error = viewModel.companionNetworkError {
+                    StudioFormRow("") {
+                        Text(error)
+                            .font(.system(size: 11))
+                            .foregroundStyle(StudioTheme.danger)
+                    }
+                }
+
+                if viewModel.allowsCompanionNetworkAccess {
+                    companionNetworkDetails
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var companionNetworkDetails: some View {
+        StudioFormRow("Available on") {
+            VStack(alignment: .leading, spacing: 6) {
+                if viewModel.companionNetworkInterfaces.isEmpty {
+                    Text("No network connection found")
+                        .font(.system(size: 12))
+                        .foregroundStyle(StudioTheme.warning)
+                } else if viewModel.selectedCompanionInterfaces.isEmpty {
+                    Text("Select at least one network")
+                        .font(.system(size: 12))
+                        .foregroundStyle(StudioTheme.warning)
+                }
+                ForEach(viewModel.companionNetworkInterfaces) { interface in
+                    companionInterfaceRow(interface)
+                }
+            }
+        }
+
+        StudioFormRow("Access token") {
+            HStack(spacing: 8) {
+                Text(viewModel.companionNetworkToken)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(StudioTheme.strongText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(viewModel.companionNetworkToken, forType: .string)
+                }
+                .buttonStyle(StudioSecondaryButtonStyle())
+
+                Button("Reset…") { isConfirmingTokenReset = true }
+                    .buttonStyle(StudioSecondaryButtonStyle())
+                    .confirmationDialog("Reset the access token?", isPresented: $isConfirmingTokenReset) {
+                        Button("Reset Token", role: .destructive) {
+                            viewModel.regenerateCompanionNetworkToken()
+                        }
+                    } message: {
+                        Text("Other computers lose control until you enter the new token there.")
+                    }
+            }
+        }
+
+        StudioFormRow("") {
+            Text("Other computers need this token. Traffic is not encrypted, so use a trusted production network only.")
+                .font(.system(size: 11))
+                .foregroundStyle(StudioTheme.mutedText)
+        }
+    }
+
+    private func companionInterfaceRow(_ interface: CompanionNetworkInterface) -> some View {
+        let isSelected = viewModel.selectedCompanionInterfaces[interface.id] != nil
+        let isListening = !interface.addresses.isEmpty
+            && viewModel.companionListeningAddresses.isSuperset(of: interface.addresses)
+        return HStack(spacing: 8) {
+            Toggle(
+                viewModel.companionInterfaceName(interface.id),
+                isOn: Binding(
+                    get: { isSelected },
+                    set: { viewModel.setCompanionInterface(interface.id, isSelected: $0) }
+                )
+            )
+            .toggleStyle(.checkbox)
+            .font(.system(size: 12))
+
+            Text(interface.addresses.isEmpty ? "Not connected" : interface.addresses.joined(separator: ", "))
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(isSelected ? StudioTheme.strongText : StudioTheme.mutedText)
+                .textSelection(.enabled)
+
+            if isSelected {
+                StatusDot(color: isListening ? StudioTheme.success : StudioTheme.warning)
+                    .help(isListening ? "Listening" : "Not listening")
             }
         }
     }
