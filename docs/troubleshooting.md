@@ -164,7 +164,7 @@ SimpleAUHost stores your ChurchTools login token in **macOS Keychain** so it sta
 
 ### Companion won't connect
 1. Check **Setup > Companion** in SimpleAUHost—it should show `http://127.0.0.1:52719` and **Listening**.
-2. Confirm Companion is on the **same Mac**, pointing at host `127.0.0.1` and port `52719`.
+2. On the **same Mac**, Companion must point at host `127.0.0.1` and port `52719`. For **another computer**, turn on network access, select the right network, and enter the Mac’s IP address and token as described in the [Companion guide](companion.md#companion-on-another-computer). Also check that the macOS firewall allows incoming connections for SimpleAUHost.
 3. Test the endpoint in Terminal:
    ```bash
    curl -s http://127.0.0.1:52719/api/v1/health

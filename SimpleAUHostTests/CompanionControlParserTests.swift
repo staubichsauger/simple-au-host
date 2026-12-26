@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import SimpleAUHost
 
@@ -273,5 +274,212 @@ final class CompanionTrackActionTests: XCTestCase {
                 XCTAssertFalse(model.meterStore.meterState(for: track.id, channelCount: 1).isClipped)
             }
         }
+    }
+}
+
+@MainActor
+final class CompanionNetworkAccessTests: XCTestCase {
+    private final class TokenStorage: ChurchToolsTokenStorage {
+        var token = ""
+        var fails = false
+        func loadToken() throws -> String {
+            if fails { throw AudioHostError("Keychain unavailable") }
+            return token
+        }
+        func saveToken(_ token: String) throws { self.token = token }
+    }
+
+    private let port = UInt16.random(in: 53_000...60_000)
+
+    private func makeDefaults() -> UserDefaults {
+        let suite = "SimpleAUHostTests.CompanionNetwork.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        return UserDefaults(suiteName: suite)!
+    }
+
+    private func makeModel(_ defaults: UserDefaults, _ storage: TokenStorage,
+                           interfaces: @escaping () -> [CompanionNetworkInterface] = { [] }) -> MultiTrackViewModel {
+        let server = CompanionControlServer(port: port)
+        addTeardownBlock { server.stop() }
+        return MultiTrackViewModel(
+            userDefaults: defaults, churchToolsTokenStorage: TokenStorage(),
+            companionControlServer: server, companionTokenStorage: storage,
+            companionInterfaceSource: interfaces
+        )
+    }
+
+    private func status(host: String, token: String? = nil, hostHeader: String? = nil) async -> Int? {
+        var request = URLRequest(url: URL(string: "http://\(host):\(port)/api/v1/health")!)
+        request.timeoutInterval = 2
+        if let hostHeader { request.setValue(hostHeader, forHTTPHeaderField: "Host") }
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        return try? await (session.data(for: request).1 as? HTTPURLResponse)?.statusCode
+    }
+
+    private func openPartialRequest(host: String, token: String) async throws -> NWConnection {
+        let connection = NWConnection(host: .init(host), port: .init(rawValue: port)!, using: .tcp)
+        connection.start(queue: .global())
+        let head = "GET /api/v1/health HTTP/1.1\r\nAuthorization: Bearer \(token)\r\n"
+        connection.send(content: Data(head.utf8), completion: .idempotent)
+        // Long enough for the server to accept, well below its 5 s request timeout.
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(connection.state, .ready)
+        return connection
+    }
+
+    /// Completes the request and returns the response, or nil if the server closed the connection.
+    private func finishPartialRequest(_ connection: NWConnection) async -> String? {
+        try? await Task.sleep(for: .milliseconds(200))
+        connection.send(content: Data("\r\n".utf8), completion: .idempotent)
+        let data: Data? = await withCheckedContinuation { continuation in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
+                continuation.resume(returning: data)
+            }
+        }
+        connection.cancel()
+        return data.flatMap { $0.isEmpty ? nil : String(data: $0, encoding: .utf8) }
+    }
+
+    private func waitForListeners(_ model: MultiTrackViewModel, _ addresses: Set<String>) async throws {
+        for _ in 0..<100 {
+            try await Task.sleep(for: .milliseconds(50))
+            if model.companionControlStatus == "Listening", model.companionListeningAddresses == addresses { return }
+        }
+        XCTFail("\(model.companionControlStatus), \(model.companionListeningAddresses)")
+    }
+
+    func testAuthorizationHeader() throws {
+        let token = try CompanionControlAccess.generateToken()
+        XCTAssertEqual(token.count, 32)
+        let access = CompanionControlAccess.network(token: token)
+        XCTAssertTrue(access.authorizesRemoteRequest(authorizationHeader: "Bearer \(token)"))
+        XCTAssertTrue(access.authorizesRemoteRequest(authorizationHeader: "bearer \(token)"))
+        for header in [nil, "", "Bearer", "Bearer ", token, "Basic \(token)", "Bearer \(token)0", "Bearer \(token.dropLast())"] {
+            XCTAssertFalse(access.authorizesRemoteRequest(authorizationHeader: header))
+        }
+        XCTAssertFalse(CompanionControlAccess.localOnly.authorizesRemoteRequest(authorizationHeader: "Bearer \(token)"))
+        XCTAssertFalse(CompanionControlAccess.network(token: "").authorizesRemoteRequest(authorizationHeader: "Bearer "))
+    }
+
+    func testHostCheckIsSkippedOnlyForAuthenticatedRequests() {
+        let model = makeModel(makeDefaults(), TokenStorage())
+        var request = CompanionControlHTTPRequest(
+            method: "GET", path: "/health", headers: ["host": "attacker.example:52719"], body: Data()
+        )
+        XCTAssertEqual(model.companionControlHTTPResponse(for: request).statusCode, 400)
+        request.isTokenAuthenticated = true
+        XCTAssertEqual(model.companionControlHTTPResponse(for: request).statusCode, 200)
+    }
+
+    /// Connecting to this Mac's own LAN address makes the peer non-loopback, like a remote client.
+    func testNetworkAccessLifecycleOverRealSockets() async throws {
+        guard let real = CompanionNetworkInterface.current().first, let address = real.addresses.first else {
+            throw XCTSkip("Needs a network interface.")
+        }
+        let lan = CompanionNetworkInterface(id: "lan0", addresses: [address])
+        let audio = CompanionNetworkInterface(id: "audio0", addresses: [])
+        var available = [lan, audio]
+        let storage = TokenStorage()
+        let model = makeModel(makeDefaults(), storage, interfaces: { available })
+        try await waitForListeners(model, [])
+        var result = await status(host: address)
+        XCTAssertNil(result, "Network access must be off by default")
+
+        model.setAllowsCompanionNetworkAccess(true)
+        XCTAssertTrue(model.selectedCompanionInterfaces.isEmpty)
+        model.setCompanionInterface("audio0", isSelected: true)
+        try await waitForListeners(model, [])
+        result = await status(host: address, token: storage.token)
+        XCTAssertNil(result, "Unselected interfaces must stay closed")
+
+        model.setCompanionInterface("lan0", isSelected: true)
+        try await waitForListeners(model, [address])
+        let firstToken = storage.token
+        result = await status(host: address)
+        XCTAssertEqual(result, 401)
+        result = await status(host: address, token: firstToken)
+        XCTAssertEqual(result, 200)
+        result = await status(host: "127.0.0.1", hostHeader: "127.0.0.1:52719")
+        XCTAssertEqual(result, 200, "Loopback needs no token")
+
+        // A half-sent request must not survive a token reset or deselection.
+        let pending = try await openPartialRequest(host: address, token: firstToken)
+        model.regenerateCompanionNetworkToken()
+        let closedByReset = await finishPartialRequest(pending)
+        XCTAssertNil(closedByReset)
+        XCTAssertNotEqual(storage.token, firstToken)
+        result = await status(host: address, token: firstToken)
+        XCTAssertEqual(result, 401)
+        result = await status(host: address, token: storage.token)
+        XCTAssertEqual(result, 200)
+
+        let deselected = try await openPartialRequest(host: address, token: storage.token)
+        model.setCompanionInterface("lan0", isSelected: false)
+        let closedByDeselection = await finishPartialRequest(deselected)
+        XCTAssertNil(closedByDeselection)
+        model.setCompanionInterface("lan0", isSelected: true)
+        try await waitForListeners(model, [address])
+
+        // Unplugging closes the listener but keeps the selection for when it returns.
+        available = [audio]
+        model.refreshCompanionNetwork()
+        try await waitForListeners(model, [])
+        XCTAssertTrue(model.companionNetworkInterfaces.contains(.init(id: "lan0", addresses: [])))
+        available = [lan, audio]
+        model.refreshCompanionNetwork()
+        try await waitForListeners(model, [address])
+
+        model.setAllowsCompanionNetworkAccess(false)
+        try await waitForListeners(model, [])
+        result = await status(host: address, token: storage.token)
+        XCTAssertNil(result, "Turning access off must close the network listener")
+    }
+
+    func testDisplayNamesComeFromSystemConfiguration() throws {
+        let names = CompanionNetworkInterface.displayNames()
+        try XCTSkipIf(names.isEmpty && CompanionNetworkInterface.current().isEmpty, "Needs a network interface.")
+        XCTAssertFalse(names.isEmpty)
+        XCTAssertFalse(names.values.contains(""))
+    }
+
+    func testSingleInterfaceIsPreselectedAndSelectionPersists() {
+        let defaults = makeDefaults()
+        let storage = TokenStorage()
+        let only = [CompanionNetworkInterface(id: "test0", addresses: [])]
+        let model = makeModel(defaults, storage, interfaces: { only })
+        model.setAllowsCompanionNetworkAccess(true)
+        XCTAssertEqual(model.selectedCompanionInterfaces, ["test0": "test0"])
+        model.setCompanionInterface("test0", isSelected: false)
+
+        // An explicit empty choice is not overridden.
+        let restored = makeModel(defaults, storage, interfaces: { only })
+        restored.setAllowsCompanionNetworkAccess(false)
+        restored.setAllowsCompanionNetworkAccess(true)
+        XCTAssertTrue(restored.selectedCompanionInterfaces.isEmpty)
+    }
+
+    func testSettingPersistsAndFailsClosedWithoutToken() {
+        let defaults = makeDefaults()
+        let storage = TokenStorage()
+        let model = makeModel(defaults, storage)
+        storage.fails = true
+        model.setAllowsCompanionNetworkAccess(true)
+        XCTAssertFalse(model.allowsCompanionNetworkAccess)
+        XCTAssertNotNil(model.companionNetworkError)
+
+        storage.fails = false
+        model.setAllowsCompanionNetworkAccess(true)
+        model.companionControlServer.stop()
+        let restored = makeModel(defaults, storage)
+        XCTAssertTrue(restored.allowsCompanionNetworkAccess)
+        XCTAssertEqual(restored.companionNetworkToken, storage.token)
+        restored.companionControlServer.stop()
+
+        storage.token = ""
+        let missing = makeModel(defaults, storage)
+        XCTAssertFalse(missing.allowsCompanionNetworkAccess)
+        XCTAssertNotNil(missing.companionNetworkError)
     }
 }

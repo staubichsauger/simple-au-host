@@ -4,7 +4,7 @@ Use a Stream Deck to mute outputs, adjust input trim, clear clip indicators, con
 
 ## What you need
 
-- **SimpleAUHost** running on the same Mac as Companion
+- **SimpleAUHost** running on the same Mac as Companion, or on a Mac that Companion can [reach over the network](#companion-on-another-computer)
 - **Bitfocus Companion 4.x** (with module package import)
 - The matching **`SimpleAUHost-Bitfocus-Companion-Module-<version>.tgz`** from the same GitHub release as your app
 - At least one enabled track with a recognized tuner plugin (**Waves Tune Real-Time** or **Simple Live Tune**) for live tuning actions only
@@ -19,9 +19,22 @@ Use a Stream Deck to mute outputs, adjust input trim, clear clip indicators, con
 4. Add a new **SimpleAUHost** connection with:
    - **Host:** `127.0.0.1`
    - **Port:** `52719`
+   - **Access Token:** leave empty when Companion runs on the same Mac
 5. Open SimpleAUHost and check that the connection turns **OK** in Companion.
 
 In SimpleAUHost, **Setup > Companion** should display `http://127.0.0.1:52719` with a green **Listening** status.
+
+### Companion on another computer
+
+1. In SimpleAUHost, turn on **Setup > Companion > Allow access from other computers**. It is off by default. If macOS asks whether SimpleAUHost may accept incoming connections, choose **Allow**.
+2. Under **Available on**, select the networks Companion may use. Each entry shows its name and IP address. Leave a dedicated audio network such as Dante unselected unless Companion is connected there. If the Mac has only one network, it is selected for you.
+3. In the Companion connection, set **Host** to the IP address of a selected network. Give the Mac a fixed IP address so this keeps working.
+4. Keep **Port** at `52719` and paste the **Access token** from SimpleAUHost.
+
+Use the Companion module from the same release as the app; older modules have no token field. **Reset…** creates a new token and locks out every computer using the old one.
+
+> [!WARNING]
+> The connection is plain HTTP, so anyone able to capture traffic on the network can read the token. Use a trusted production network, never guest Wi-Fi, and don't forward the port to the internet.
 
 ---
 
@@ -121,9 +134,11 @@ Replace `1` in the track examples with the track number. The level variables rep
 
 ---
 
-## Local HTTP API (Advanced)
+## HTTP API (Advanced)
 
-Custom scripts and other control surfaces on the same Mac can talk directly to `http://127.0.0.1:52719`.
+Custom scripts and other control surfaces on the same Mac can talk directly to `http://127.0.0.1:52719`. No token is needed there.
+
+From another computer, [allow network access](#companion-on-another-computer) and send `Authorization: Bearer <token>` with every request, including health checks. Without a valid token the API answers `401`.
 
 ### Read endpoints
 
@@ -167,10 +182,13 @@ curl -s http://127.0.0.1:52719/api/v1/state
 curl -s -H 'Content-Type: application/json' \
   -d '{"direction":1}' \
   http://127.0.0.1:52719/api/v1/actions/tune/step-song
+
+# Read state from another computer
+curl -s -H 'Authorization: Bearer <token>' http://<mac-ip>:52719/api/v1/state
 ```
 
 > [!NOTE]
-> The API binds exclusively to `127.0.0.1` (loopback) for local, same-machine use. Do not expose it to a public network.
+> The API binds only to `127.0.0.1` unless you allow network access. With network access on, it also listens on the IPv4 addresses of the networks you select.
 
 ---
 
@@ -180,4 +198,5 @@ curl -s -H 'Content-Type: application/json' \
 - **Port 52719 already in use:** Quit whatever process is holding port `52719` (`lsof -nP -iTCP:52719 -sTCP:LISTEN`), then reopen SimpleAUHost.
 - **Connected, but plugins don't change:** Confirm the track is enabled, has Waves Tune Real-Time or Simple Live Tune loaded, and the audio engine is running.
 - **Module doesn't appear after import:** Make sure you imported the `.tgz` archive directly (not an extracted folder) and that your Companion version is 4.x.
-- **Companion is on a different computer:** SimpleAUHost listens only on `127.0.0.1`. Run Companion on the same Mac.
+- **Companion is on a different computer:** Turn on **Allow access from other computers**, select the network, and enter the Mac’s IP address and access token. See [Companion on another computer](#companion-on-another-computer).
+- **Authentication failure:** Copy the access token from **Setup > Companion** into the Companion connection again.

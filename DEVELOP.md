@@ -135,7 +135,7 @@ Stereo support in multi-track mode is per-track. Plugin compatibility for mono v
 
 Multi-track sessions can be saved, loaded, and tracked for unsaved changes. Closing the main window or quitting the app routes through `AppCloseCoordinator` so the user can save or discard changes.
 
-The multi-track flow also exposes a local Companion control API at `http://127.0.0.1:52719` for tune key staging and apply actions.
+The multi-track flow also exposes a local Companion control API at `http://127.0.0.1:52719` for tune key staging and apply actions. It binds to loopback unless network access is enabled in Setup; non-loopback clients then need a bearer token.
 
 ## Working on the project
 

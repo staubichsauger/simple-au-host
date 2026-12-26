@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import { mock, test } from 'node:test'
 
 // Capture Companion registrations without opening an IPC connection or polling a live host.
@@ -14,7 +15,7 @@ mock.module('@companion-module/base', {
 			checkFeedbacks() {}
 			updateStatus() {}
 		},
-		InstanceStatus: { Ok: 'ok', Disconnected: 'disconnected' },
+		InstanceStatus: { Ok: 'ok', Disconnected: 'disconnected', UnknownError: 'unknown_error', AuthenticationFailure: 'authentication_failure' },
 		combineRgb: () => 0,
 		runEntrypoint: instance => { Module = instance },
 	},
@@ -85,4 +86,28 @@ test('track feedback uses one-based indexes and fails closed on missing tracks',
 	assert.equal(check('track_signal_present', 3), false)
 	host.state = null
 	assert.equal(check('track_muted', 1), false)
+})
+
+test('sends the access token and reports a rejected token as an authentication failure', async (t) => {
+	const server = http.createServer((request, response) => {
+		const ok = request.headers.authorization === 'Bearer secret'
+		response.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' })
+		response.end(JSON.stringify(ok ? state([track]) : { ok: false, message: 'no' }))
+	})
+	await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+	t.after(() => server.close())
+	const host = new Module()
+	const statuses = []
+	host.updateStatus = status => statuses.push(status)
+	const config = { host: '127.0.0.1', port: server.address().port }
+	for (const token of [' secret ', 'wrong', '', undefined]) {
+		host.config = { ...config, token }
+		await host.pollState()
+	}
+	assert.deepEqual(statuses, ['ok', ...Array(3).fill('authentication_failure')])
+
+	statuses.length = 0
+	host.log = () => {}
+	await host.postAction('/api/v1/actions/tune/panic')
+	assert.deepEqual(statuses, ['authentication_failure', 'authentication_failure'])
 })

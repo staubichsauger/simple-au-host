@@ -1,5 +1,8 @@
+import Darwin
 import Foundation
 import Network
+import Security
+import SystemConfiguration
 
 enum CompanionControlDefaults {
     static let host = "127.0.0.1"
@@ -14,6 +17,82 @@ enum CompanionControlDefaults {
             "\(host):\(port)",
             "localhost:\(port)"
         ]
+    }
+}
+
+/// Who may reach the control API. Same-Mac (loopback) clients never need a token;
+/// clients on other machines must send `Authorization: Bearer <token>`.
+enum CompanionControlAccess: Equatable, Sendable {
+    case localOnly
+    case network(token: String)
+
+    func authorizesRemoteRequest(authorizationHeader: String?) -> Bool {
+        guard case .network(let token) = self, !token.isEmpty,
+              let parts = authorizationHeader?.split(separator: " ", maxSplits: 1),
+              parts.count == 2,
+              parts[0].lowercased() == "bearer" else {
+            return false
+        }
+        let candidate = Array(parts[1].trimmingCharacters(in: .whitespaces).utf8)
+        let expected = Array(token.utf8)
+        guard candidate.count == expected.count else { return false }
+        // Compare every byte so timing does not reveal how much of the token matched.
+        return zip(candidate, expected).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
+    /// 128 random bits as lowercase hex.
+    static func generateToken() throws -> String {
+        var bytes = [UInt8](repeating: 0, count: 16)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw AudioHostError("Could not generate an access token.")
+        }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// A network interface the user can expose the control API on.
+struct CompanionNetworkInterface: Equatable, Identifiable, Sendable {
+    /// BSD name, such as `en0`.
+    let id: String
+    /// Empty while the interface has no IPv4 connection.
+    var addresses: [String]
+
+    /// Active, non-loopback interfaces with an IPv4 address. Link-local addresses
+    /// are included because isolated production networks often use them.
+    static func current() -> [CompanionNetworkInterface] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let head else { return [] }
+        defer { freeifaddrs(head) }
+
+        var addresses: [String: [String]] = [:]
+        for entry in sequence(first: head, next: { $0.pointee.ifa_next }) {
+            let interface = entry.pointee
+            let flags = Int32(bitPattern: interface.ifa_flags)
+            guard flags & IFF_UP != 0, flags & IFF_RUNNING != 0, flags & IFF_LOOPBACK == 0,
+                  let address = interface.ifa_addr, address.pointee.sa_family == UInt8(AF_INET) else {
+                continue
+            }
+            var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(
+                address, socklen_t(address.pointee.sa_len),
+                &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST
+            ) == 0 else { continue }
+            let text = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+            addresses[String(cString: interface.ifa_name), default: []].append(text)
+        }
+        return addresses
+            .map { CompanionNetworkInterface(id: $0.key, addresses: $0.value) }
+            .sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+    }
+
+    /// Names as shown in System Settings, keyed by BSD name.
+    static func displayNames() -> [String: String] {
+        let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
+        return interfaces.reduce(into: [:]) { names, interface in
+            guard let bsdName = SCNetworkInterfaceGetBSDName(interface) as String?,
+                  let name = SCNetworkInterfaceGetLocalizedDisplayName(interface) as String? else { return }
+            names[bsdName] = name
+        }
     }
 }
 
@@ -147,6 +226,8 @@ struct CompanionControlHTTPRequest: Sendable {
     let path: String
     let headers: [String: String]
     let body: Data
+    /// Set by the server once a remote client's token has been verified.
+    var isTokenAuthenticated = false
 }
 
 struct CompanionControlHTTPResponse: Sendable {
@@ -176,6 +257,8 @@ enum CompanionControlServerLifecycleState: Sendable {
 final class CompanionControlServer: @unchecked Sendable {
     typealias RequestHandler = @Sendable (CompanionControlHTTPRequest) async -> CompanionControlHTTPResponse
     typealias StateHandler = @Sendable (CompanionControlServerLifecycleState) -> Void
+    /// Receives the network addresses that currently accept connections.
+    typealias NetworkStateHandler = @Sendable (Set<String>) -> Void
 
     private let port: UInt16
     private let queue = DispatchQueue(label: "SimpleAUHost.CompanionControlServer")
@@ -183,6 +266,11 @@ final class CompanionControlServer: @unchecked Sendable {
     private var requestHandler: RequestHandler?
     private var stateHandler: StateHandler?
     private var activeSessions: [ObjectIdentifier: ConnectionSession] = [:]
+    private var access = CompanionControlAccess.localOnly
+    /// One listener per exposed address, so unselected networks never see an open port.
+    private var networkListeners: [String: NWListener] = [:]
+    private var readyNetworkAddresses: Set<String> = []
+    private var networkStateHandler: NetworkStateHandler?
 
     init(port: UInt16 = CompanionControlDefaults.port) {
         self.port = port
@@ -190,7 +278,8 @@ final class CompanionControlServer: @unchecked Sendable {
 
     func start(
         requestHandler: @escaping RequestHandler,
-        stateHandler: @escaping StateHandler
+        stateHandler: @escaping StateHandler,
+        networkStateHandler: @escaping NetworkStateHandler
     ) throws {
         // All mutable server state (`listener`, the handlers, `activeSessions`)
         // is confined to `queue`: the connection callbacks and `stop()` mutate
@@ -201,19 +290,9 @@ final class CompanionControlServer: @unchecked Sendable {
 
             self.requestHandler = requestHandler
             self.stateHandler = stateHandler
+            self.networkStateHandler = networkStateHandler
 
-            let listenerPort = NWEndpoint.Port(rawValue: port)
-            guard let listenerPort else {
-                throw AudioHostError("The Companion control port is invalid.")
-            }
-            let parameters = NWParameters.tcp
-            parameters.allowLocalEndpointReuse = true
-            parameters.requiredLocalEndpoint = .hostPort(
-                host: NWEndpoint.Host(CompanionControlDefaults.host),
-                port: listenerPort
-            )
-
-            let listener = try NWListener(using: parameters)
+            let listener = try makeListener(address: CompanionControlDefaults.host)
             self.listener = listener
 
             let url = "http://\(CompanionControlDefaults.host):\(port)"
@@ -238,34 +317,120 @@ final class CompanionControlServer: @unchecked Sendable {
             }
 
             listener.newConnectionHandler = { [weak self, weak listener] connection in
-                guard CompanionControlServer.isLoopbackConnection(connection) else {
+                guard let self, let listener, self.listener === listener else {
                     connection.cancel()
                     return
                 }
-
-                guard let self,
-                      let listener,
-                      self.listener === listener,
-                      let requestHandler = self.requestHandler,
-                      self.activeSessions.count < CompanionControlServer.maximumActiveSessions else {
-                    connection.cancel()
-                    return
-                }
-
-                let session = ConnectionSession(
-                    connection: connection,
-                    queue: self.queue,
-                    requestHandler: requestHandler,
-                    onClose: { [weak self] session in
-                        self?.activeSessions.removeValue(forKey: ObjectIdentifier(session))
-                    }
-                )
-                self.activeSessions[ObjectIdentifier(session)] = session
-                session.start()
+                self.accept(connection, on: CompanionControlDefaults.host)
             }
 
             listener.start(queue: queue)
         }
+    }
+
+    /// Opens and closes network listeners to match `addresses`. Unchanged listeners and
+    /// the loopback listener keep running. Call again to retry addresses that failed.
+    func updateNetworkAccess(_ access: CompanionControlAccess, addresses: Set<String>) {
+        queue.async {
+            guard self.requestHandler != nil else { return }
+            let hasAccessChanged = self.access != access
+            self.access = access
+            let wanted = access == .localOnly ? [] : addresses
+
+            for address in Set(self.networkListeners.keys).subtracting(wanted) {
+                self.closeNetworkListener(address)
+            }
+            if hasAccessChanged {
+                // Sessions accepted earlier would still honor the previous token.
+                self.finishSessions { $0.isRemote }
+            }
+            for address in wanted where self.networkListeners[address] == nil {
+                self.openNetworkListener(address)
+            }
+        }
+    }
+
+    private func makeListener(address: String) throws -> NWListener {
+        guard let listenerPort = NWEndpoint.Port(rawValue: port) else {
+            throw AudioHostError("The Companion control port is invalid.")
+        }
+        let parameters = NWParameters.tcp
+        parameters.allowLocalEndpointReuse = true
+        parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address), port: listenerPort)
+        return try NWListener(using: parameters)
+    }
+
+    private func openNetworkListener(_ address: String) {
+        guard let listener = try? makeListener(address: address) else { return }
+        networkListeners[address] = listener
+
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard let self, let listener, self.networkListeners[address] === listener else { return }
+            switch state {
+            case .ready:
+                self.readyNetworkAddresses.insert(address)
+                self.networkStateHandler?(self.readyNetworkAddresses)
+            case .waiting, .failed, .cancelled:
+                // Dropped here so the owner's next update opens a fresh listener.
+                self.closeNetworkListener(address)
+            default:
+                break
+            }
+        }
+        listener.newConnectionHandler = { [weak self, weak listener] connection in
+            guard let self, let listener, self.networkListeners[address] === listener else {
+                connection.cancel()
+                return
+            }
+            self.accept(connection, on: address)
+        }
+        listener.start(queue: queue)
+    }
+
+    private func closeNetworkListener(_ address: String) {
+        networkListeners.removeValue(forKey: address)?.cancel()
+        finishSessions { $0.listenerAddress == address }
+        if readyNetworkAddresses.remove(address) != nil {
+            networkStateHandler?(readyNetworkAddresses)
+        }
+    }
+
+    private func finishSessions(where shouldFinish: (ConnectionSession) -> Bool) {
+        for session in activeSessions.values.filter(shouldFinish) {
+            session.finish()
+        }
+    }
+
+    private func accept(_ connection: NWConnection, on listenerAddress: String) {
+        let isRemote = !Self.isLoopbackConnection(connection)
+        if isRemote {
+            // Remote clients get only part of the session budget so they
+            // cannot starve a Companion running on this Mac.
+            let remoteCount = activeSessions.values.filter(\.isRemote).count
+            guard access != .localOnly, remoteCount < Self.maximumRemoteSessions else {
+                connection.cancel()
+                return
+            }
+        }
+
+        guard let requestHandler, activeSessions.count < Self.maximumActiveSessions else {
+            connection.cancel()
+            return
+        }
+
+        let session = ConnectionSession(
+            connection: connection,
+            queue: queue,
+            listenerAddress: listenerAddress,
+            isRemote: isRemote,
+            access: access,
+            requestHandler: requestHandler,
+            onClose: { [weak self] session in
+                self?.activeSessions.removeValue(forKey: ObjectIdentifier(session))
+            }
+        )
+        activeSessions[ObjectIdentifier(session)] = session
+        session.start()
     }
 
     func stop() {
@@ -278,6 +443,11 @@ final class CompanionControlServer: @unchecked Sendable {
             for session in sessions {
                 session.finish()
             }
+            for address in Array(self.networkListeners.keys) {
+                self.closeNetworkListener(address)
+            }
+            self.access = .localOnly
+            self.networkStateHandler = nil
             self.listener?.cancel()
             self.listener = nil
             self.stateHandler?(.stopped)
@@ -290,6 +460,7 @@ final class CompanionControlServer: @unchecked Sendable {
     }
 
     private static let maximumActiveSessions = 32
+    private static let maximumRemoteSessions = 16
 
     private static func isLoopbackConnection(_ connection: NWConnection) -> Bool {
         guard case .hostPort(let host, _) = connection.endpoint else {
@@ -414,6 +585,9 @@ private final class ConnectionSession: @unchecked Sendable {
 
     private let connection: NWConnection
     private let queue: DispatchQueue
+    let listenerAddress: String
+    let isRemote: Bool
+    private let access: CompanionControlAccess
     private let requestHandler: CompanionControlServer.RequestHandler
     private let onClose: @Sendable (ConnectionSession) -> Void
     private var buffer = Data()
@@ -425,11 +599,17 @@ private final class ConnectionSession: @unchecked Sendable {
     init(
         connection: NWConnection,
         queue: DispatchQueue,
+        listenerAddress: String,
+        isRemote: Bool,
+        access: CompanionControlAccess,
         requestHandler: @escaping CompanionControlServer.RequestHandler,
         onClose: @escaping @Sendable (ConnectionSession) -> Void
     ) {
         self.connection = connection
         self.queue = queue
+        self.listenerAddress = listenerAddress
+        self.isRemote = isRemote
+        self.access = access
         self.requestHandler = requestHandler
         self.onClose = onClose
     }
@@ -497,11 +677,29 @@ private final class ConnectionSession: @unchecked Sendable {
                         )
                     )
                 )
-            case .complete(let request):
+            case .complete(var request):
+                if self.isRemote {
+                    guard self.access.authorizesRemoteRequest(
+                        authorizationHeader: request.headers["authorization"]
+                    ) else {
+                        self.send(
+                            .json(
+                                statusCode: 401,
+                                value: CompanionControlBasicErrorResponse(
+                                    ok: false,
+                                    message: "A valid access token is required."
+                                )
+                            )
+                        )
+                        return
+                    }
+                    request.isTokenAuthenticated = true
+                }
+                let authorizedRequest = request
                 let requestHandler = self.requestHandler
                 let queue = self.queue
                 self.handlerTask = Task { [weak self] in
-                    let response = await requestHandler(request)
+                    let response = await requestHandler(authorizedRequest)
                     guard !Task.isCancelled else { return }
                     queue.async { [weak self] in
                         self?.send(response)
@@ -519,6 +717,9 @@ private final class ConnectionSession: @unchecked Sendable {
             "Content-Length: \(response.body.count)",
             "Connection: close"
         ]
+        if response.statusCode == 401 {
+            headerLines.append("WWW-Authenticate: Bearer")
+        }
 
         let responseHeaders = response.headers.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
         for (name, value) in responseHeaders {
@@ -580,6 +781,7 @@ private final class ConnectionSession: @unchecked Sendable {
         switch statusCode {
         case 200: "OK"
         case 400: "Bad Request"
+        case 401: "Unauthorized"
         case 408: "Request Timeout"
         case 413: "Content Too Large"
         case 404: "Not Found"

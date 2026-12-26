@@ -53,7 +53,7 @@ Workflow support:
 - Ordered show setlist with song titles, notes, keys, direct selection, and next/previous stepping
 - Optional **ChurchTools** integration to import service setlists and refresh agenda updates live (with macOS Keychain token storage, arrangement/note key parsing, and preservation of local soundcheck edits)
 - Staged key editing with one-click **Apply** (`⌘↩`)
-- Local HTTP control API on `http://127.0.0.1:52719`
+- Local HTTP control API on `http://127.0.0.1:52719`, with optional token-protected access from other computers
 - Dedicated Bitfocus Companion module (`companion/simple-au-host/`) with track mute, trim nudges, clip reset, signal and clip feedback, and per-track peak variables — see [docs/companion.md](docs/companion.md)
 
 ## Requirements & constraints

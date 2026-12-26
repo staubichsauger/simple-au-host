@@ -75,7 +75,7 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
 - Enabled tracks must use exclusive output channels. The view model validates output routing before the engine starts, so each track writes only to its configured hardware output span and no final-stage track summing is expected.
 - Stereo support in multi-track mode is per-track. Plugin compatibility for mono vs stereo tracks is checked when each track runtime creates its Audio Unit instance.
 - Multi-track sessions can be saved, loaded, and tracked for unsaved changes; closing the main window or quitting the app routes through `AppCloseCoordinator` so the user can save or discard changes.
-- The multi-track flow also exposes a local Companion control API at `http://127.0.0.1:52719` for tune key staging/apply actions.
+- The multi-track flow also exposes a local Companion control API at `http://127.0.0.1:52719` for tune key staging/apply actions. It binds to loopback unless the user enables network access in Setup, which adds one listener per address of the selected interfaces; non-loopback clients then need a bearer token (stored in Keychain).
 
 ## Working on the project
 - Prefer changing the view models when adjusting validation, persistence, session state, Companion control behavior, or UI-derived configuration; prefer changing the controllers only for realtime audio behavior, device routing, or Audio Unit hosting.
