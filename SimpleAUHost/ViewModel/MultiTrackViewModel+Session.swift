@@ -359,7 +359,10 @@ extension MultiTrackViewModel {
                 inputTrimDB: track.inputTrimDB,
                 isMuted: track.isMuted,
                 plugins: plugins,
-                isEnabled: track.isEnabled
+                isEnabled: track.isEnabled,
+                recordingSource: track.recordingSource,
+                isRecordArmed: track.isRecordArmed,
+                recordingBitrate: track.recordingBitrate
             )
         }
     }

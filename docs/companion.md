@@ -80,6 +80,8 @@ Track numbers follow the order in **Perform**, starting at 1. Check your button 
 | **Toggle Track Mute** | Switch the selected output between muted and unmuted. |
 | **Nudge Track Input Trim** | Add a signed amount in dB. Use two buttons with −0.5 and +0.5 for fine adjustment. Trim stays within ±12 dB. |
 | **Clear Track Clip Indicator** | Clear one track’s latched warning. Choose 0 to clear all tracks. |
+| **Start Recording** | Starts one MP3 per armed, enabled track while the engine is running. |
+| **Stop Recording** | Ends the take and keeps the engine running. |
 | **Set Tune On/Off** | Enables or bypasses all recognized tuning plugins. |
 | **Toggle Tune On/Off** | Flips the current global tune state. |
 | **Set Staged Key** | Stages a full root + scale without applying it yet. |
@@ -100,6 +102,7 @@ Use feedbacks to style buttons from SimpleAUHost's real state instead of guessin
 - **Track Muted** follows the output mute switch.
 - **Tune enabled**
 - **Engine running**
+- **Recording Active** / **Recording Error**
 - **Staged key differs from applied key**
 - **Staged note letter** / **Staged accidental** / **Staged scale mode**
 - **Active key**
@@ -118,6 +121,9 @@ Replace `1` in the track examples with the track number. The level variables rep
 | `$(simpleauhost:track_1_muted)` / `$(simpleauhost:track_1_clipped)` / `$(simpleauhost:track_1_signal)` | Mute, latched clip, and signal flags (`true` or `false`) |
 | `$(simpleauhost:session_name)` | Current show name (includes the unsaved marker if modified) |
 | `$(simpleauhost:status_message)` | Latest app status message |
+| `$(simpleauhost:recording_active)` | Whether audio is being captured |
+| `$(simpleauhost:recording_duration)` | Elapsed time in HH:MM:SS |
+| `$(simpleauhost:recording_error)` | Failure message, empty on success |
 | `$(simpleauhost:engine_running)` | Whether the audio engine is running |
 | `$(simpleauhost:tune_enabled)` | Global tune on/off state |
 | `$(simpleauhost:active_key_title)` | Currently active key |
@@ -148,6 +154,8 @@ From another computer, [allow network access](#companion-on-another-computer) an
 | `GET` | `/api/v1/health` | Versioned health check |
 | `GET` | `/api/v1/state` | Engine, tuning, setlist, and `tracks` with IDs, trim, mute, per-channel peaks, signal and clip flags |
 
+The state includes `recording.active`, `recording.duration` and an optional `recording.error`. Starting a take is asynchronous. Wait for active feedback to confirm the files have opened.
+
 ### Action endpoints
 
 All `POST` requests must include `Content-Type: application/json`, even when the body is `{}`.
@@ -157,6 +165,8 @@ All `POST` requests must include `Content-Type: application/json`, even when the
 | `POST` | `/api/v1/actions/track/mute` | `{"trackIndex":1,"muted":true}` or `{"trackIndex":1,"toggle":true}` |
 | `POST` | `/api/v1/actions/track/trim` | `{"trackIndex":1,"trimDB":-3}` sets gain. `{"trackIndex":1,"deltaDB":0.5}` increases it by 0.5 dB. |
 | `POST` | `/api/v1/actions/track/clear-clip` | `{"trackIndex":1}` for one track or `{}` for all tracks |
+| `POST` | `/api/v1/actions/recording/start` | `{}` |
+| `POST` | `/api/v1/actions/recording/stop` | `{}` |
 | `POST` | `/api/v1/actions/tune/enabled` | `{"enabled":true}` |
 | `POST` | `/api/v1/actions/tune/toggle-enabled` | `{}` |
 | `POST` | `/api/v1/actions/tune/staged-key` | `{"root":"c#","scaleMode":"major"}` |

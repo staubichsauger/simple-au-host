@@ -62,6 +62,7 @@ interface SimpleAUHostState {
 	sessionName: string
 	statusMessage: string
 	isRunning: boolean
+	recording?: { active: boolean; duration: string; error?: string }
 	tune: SimpleAUHostTuneState
 	tracks?: SimpleAUHostTrackState[]
 }
@@ -262,6 +263,20 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 
 	private updateActions(): void {
 		this.setActionDefinitions({
+			start_recording: {
+				name: 'Start Recording',
+				options: [],
+				callback: async () => {
+					await this.postAction('/api/v1/actions/recording/start')
+				},
+			},
+			stop_recording: {
+				name: 'Stop Recording',
+				options: [],
+				callback: async () => {
+					await this.postAction('/api/v1/actions/recording/stop')
+				},
+			},
 			set_enabled: {
 				name: 'Set Tune On/Off',
 				options: [
@@ -494,6 +509,20 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 
 	private updateFeedbacks(): void {
 		this.setFeedbackDefinitions({
+			recording_active: {
+				name: 'Recording Active',
+				type: 'boolean',
+				defaultStyle: { bgcolor: combineRgb(196, 24, 48), color: combineRgb(255, 255, 255) },
+				options: [],
+				callback: () => this.state?.recording?.active ?? false,
+			},
+			recording_error: {
+				name: 'Recording Error',
+				type: 'boolean',
+				defaultStyle: { bgcolor: combineRgb(255, 170, 0), color: combineRgb(0, 0, 0) },
+				options: [],
+				callback: () => Boolean(this.state?.recording?.error),
+			},
 			tune_enabled: {
 				name: 'Tune Enabled',
 				type: 'boolean',
@@ -757,6 +786,9 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 		this.publishedTrackVariableCount = trackCount
 
 		const definitions = [
+			{ variableId: 'recording_active', name: 'Recording active flag' },
+			{ variableId: 'recording_duration', name: 'Recording duration (HH:MM:SS)' },
+			{ variableId: 'recording_error', name: 'Recording error message' },
 			{ variableId: 'session_name', name: 'Current session name' },
 			{ variableId: 'status_message', name: 'Current status message' },
 			{ variableId: 'engine_running', name: 'Engine running flag' },
@@ -805,6 +837,9 @@ class SimpleAUHostModule extends InstanceBase<ModuleConfig> {
 		const values: Record<string, string> = {
 			session_name: this.state?.sessionName ?? '',
 			status_message: this.state?.statusMessage ?? '',
+			recording_active: this.state?.recording?.active ? 'true' : 'false',
+			recording_duration: this.state?.recording?.duration ?? '00:00:00',
+			recording_error: this.state?.recording?.error ?? '',
 			engine_running: this.state?.isRunning ? 'true' : 'false',
 			tune_enabled: this.state?.tune.isEnabled ? 'true' : 'false',
 			active_key_title: this.state?.tune.appliedKey.title ?? '',

@@ -14,6 +14,8 @@ struct SetupTabView: View {
             VStack(alignment: .leading, spacing: 28) {
                 audioSection
                 latencySection
+                RecordingSettingsView(settings: $viewModel.recordingSettings)
+                    .disabled(viewModel.recordingPhase != .idle)
                 startupSection
                 companionSection
                 churchToolsSection

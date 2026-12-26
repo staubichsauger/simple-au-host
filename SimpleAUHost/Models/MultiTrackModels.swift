@@ -136,6 +136,11 @@ enum TrackLatencyClass: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+enum RecordingSource: String, Codable, CaseIterable {
+    case preFX = "Pre-FX"
+    case postFX = "Post-FX"
+}
+
 struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
     static let inputTrimDBRange: ClosedRange<Double> = -12.0...12.0
     static let inputTrimStepDB: Double = 0.5
@@ -198,6 +203,9 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
     var isMuted: Bool
     var plugins: [PluginInsert]
     var isEnabled: Bool
+    var recordingSource: RecordingSource
+    var isRecordArmed: Bool
+    var recordingBitrate: Int?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -211,7 +219,7 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         case inputTrimDB
         case isMuted
         case plugins
-        case isEnabled
+        case isEnabled, recordingSource, isRecordArmed, recordingBitrate
     }
 
     init(
@@ -226,7 +234,10 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         inputTrimDB: Double = 0.0,
         isMuted: Bool = false,
         plugins: [PluginInsert] = [],
-        isEnabled: Bool = true
+        isEnabled: Bool = true,
+        recordingSource: RecordingSource = .postFX,
+        isRecordArmed: Bool = false,
+        recordingBitrate: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -240,6 +251,9 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         self.isMuted = isMuted
         self.plugins = plugins
         self.isEnabled = isEnabled
+        self.recordingSource = recordingSource
+        self.isRecordArmed = isRecordArmed
+        self.recordingBitrate = recordingBitrate
     }
 
     init(from decoder: Decoder) throws {
@@ -258,6 +272,11 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         isMuted = try container.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
         plugins = try container.decode([PluginInsert].self, forKey: .plugins)
         isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        recordingSource = try container.decodeIfPresent(RecordingSource.self, forKey: .recordingSource) ?? .postFX
+        recordingBitrate = try container.decodeIfPresent(Int.self, forKey: .recordingBitrate).flatMap {
+            RecordingSettings.bitrates.contains($0) ? $0 : nil
+        }
+        isRecordArmed = try container.decodeIfPresent(Bool.self, forKey: .isRecordArmed) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -274,6 +293,9 @@ struct MultiTrackTrackConfiguration: Identifiable, Codable, Hashable {
         try container.encode(isMuted, forKey: .isMuted)
         try container.encode(plugins, forKey: .plugins)
         try container.encode(isEnabled, forKey: .isEnabled)
+        try container.encode(recordingSource, forKey: .recordingSource)
+        try container.encode(isRecordArmed, forKey: .isRecordArmed)
+        try container.encodeIfPresent(recordingBitrate, forKey: .recordingBitrate)
     }
 
     var channelCount: Int {

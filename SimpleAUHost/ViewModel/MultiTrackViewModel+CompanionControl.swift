@@ -14,6 +14,7 @@ extension MultiTrackViewModel {
             sessionName: currentSessionDisplayName,
             statusMessage: statusMessage,
             isRunning: isRunning,
+            recording: recordingSnapshot,
             tune: CompanionControlTuneSnapshot(
                 isEnabled: tuneState.isEnabled,
                 configuredInsertCount: configuredTuneInsertCount,
@@ -75,6 +76,18 @@ extension MultiTrackViewModel {
 
         case ("GET", "/api/v1/state"):
             return .json(statusCode: 200, value: companionControlStateSnapshot())
+
+        case ("POST", "/api/v1/actions/recording/start"):
+            do {
+                try startRecording()
+                return companionControlCommandHTTPResponse()
+            } catch {
+                return companionControlErrorHTTPResponse(statusCode: 400, message: error.localizedDescription)
+            }
+
+        case ("POST", "/api/v1/actions/recording/stop"):
+            stopRecording()
+            return companionControlCommandHTTPResponse()
 
         case ("POST", "/api/v1/actions/tune/enabled"):
             do {
