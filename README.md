@@ -103,6 +103,16 @@ With adaptive scheduling the MP3 encoder uses Background QoS to favor efficiency
 
 If a recording buffer overflows or a file fails, recording stops and a warning appears next to **REC**. Click it for details. Check the files before relying on an incomplete take.
 
+#### Record services automatically
+
+With [ChurchTools](docs/user-guide.md#churchtools) connected, turn on **Setup → Auto Record** to record each service from its planned start to its planned end. By default recording starts 5 minutes early and stops 15 minutes late. Both buffers are adjustable.
+
+- SimpleAUHost must be open, the audio engine running and at least one track armed. Auto record never starts the engine. If something is missing, the calendar icon next to **REC** turns amber. Hover over it for details. Recording begins as soon as the problem is fixed.
+- All services matching the ChurchTools **Filter** are recorded. Services whose buffered times overlap share one take.
+- Service times refresh every 5 minutes, including during a take. If ChurchTools is unreachable, the last loaded times are used. After changing the server URL, click **Test** to confirm it before auto record connects.
+- Stopping a take yourself skips the rest of that service. Stopping your own soundcheck take before the planned start does not. If you quit and reopen the app during a service, recording resumes. A take you start yourself is never stopped automatically.
+- If a take fails, auto record tries again after 30 seconds in a new folder. The warning stays visible.
+
 ### Bitfocus Companion & Stream Deck
 
 SimpleAUHost runs a built-in local API (`http://127.0.0.1:52719`) and ships with a dedicated **Bitfocus Companion** module. Adjust input trim, mute tracks, and clear clip indicators. Control tune on/off, key staging, Panic, and next/previous song straight from a Stream Deck, with live feedback and variables mirroring the app.

@@ -172,6 +172,7 @@ struct ChurchToolsEventSummary: Identifiable, Hashable, Sendable {
     let parsedStartDate: Date?
     let calendarId: Int?
     let calendarTitle: String?
+    var parsedEndDate: Date?
 }
 
 struct ChurchToolsAgendaSongItem: Hashable, Sendable {
