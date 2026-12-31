@@ -65,6 +65,19 @@ final class MultiTrackViewModel: ObservableObject {
     @Published var recordingPhase: RecordingPhase = .idle
     @Published var recordingError: String?
     @Published var lastRecordingFolder: URL?
+    @Published var autoRecordSettings: AutoRecordSettings {
+        didSet {
+            if autoRecordSettings.isEnabled, !oldValue.isEnabled {
+                autoRecordSettings.confirmedServerURL = hasUnsavedChurchToolsToken ? nil : trimmedChurchToolsURL
+            }
+            autoRecordSettings.save(to: recordingDefaults)
+            updateAutoRecordMonitoring()
+        }
+    }
+    @Published var autoRecordStatus: AutoRecordStatus?
+    var autoRecordScheduler = AutoRecordScheduler()
+    var autoRecordFetch = AutoRecordFetchState()
+    var autoRecordMonitorTask: Task<Void, Never>?
     @Published var isBusy = false
     @Published var statusMessage = "Ready."
     @Published private(set) var embeddedPluginEditorSession: MultiTrackAudioHostController.HostedPluginEditorSession?
@@ -179,6 +192,7 @@ final class MultiTrackViewModel: ObservableObject {
         self.companionTokenStorage = companionTokenStorage
         recordingDefaults = userDefaults
         recordingSettings = RecordingSettings.load(from: userDefaults)
+        autoRecordSettings = AutoRecordSettings.load(from: userDefaults)
         self.startupPreferencesStore = StartupPreferencesStore(userDefaults: userDefaults)
         self.churchToolsPreferencesStore = ChurchToolsPreferencesStore(
             userDefaults: userDefaults,
@@ -192,6 +206,7 @@ final class MultiTrackViewModel: ObservableObject {
         loadPersistedCompanionNetworkAccess()
         startCompanionControlServer()
         updateCompanionNetworkMonitoring()
+        updateAutoRecordMonitoring()
     }
 
     deinit {
@@ -201,6 +216,8 @@ final class MultiTrackViewModel: ObservableObject {
         churchToolsRefreshTask?.cancel()
         churchToolsConnectionTestTask?.cancel()
         companionNetworkMonitorTask?.cancel()
+        autoRecordMonitorTask?.cancel()
+        autoRecordFetch.task?.cancel()
         companionControlServer.stop()
         let controller = controller
         if Thread.isMainThread {

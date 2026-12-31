@@ -418,6 +418,133 @@ final class ChurchToolsIntegrationTests: XCTestCase {
         XCTAssertNil(items[1].bpm)
     }
 
+    func testClientEventsDecodeOptionalEndDates() async throws {
+        let session = makeStubbedSession { _ in
+            (200, Data("""
+            {"data":[
+              {"id":1,"name":"A","startDate":"2026-10-25T09:30:00Z","endDate":"2026-10-25T11:00:00Z"},
+              {"id":2,"name":"B","startDate":"2026-10-25T10:30:00Z"}
+            ]}
+            """.utf8))
+        }
+        let client = try ChurchToolsClient(baseURLString: "https://example.church.tools", apiToken: "t", session: session)
+        let day = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-10-25T09:30:00Z"))
+        let events = try await client.fetchEvents(from: day, to: day.addingTimeInterval(86_400))
+        XCTAssertEqual(events.map(\.parsedEndDate), [day.addingTimeInterval(5400), nil])
+    }
+
+    @MainActor
+    func testAutoRecordLoadsServiceTimesAndWarnsWhenItCannotRecord() async throws {
+        let suiteName = "AutoRecordViewModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let formatter = ISO8601DateFormatter()
+        let start = formatter.string(from: Date().addingTimeInterval(-600))
+        let end = formatter.string(from: Date().addingTimeInterval(3600))
+        let session = makeStubbedSession { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Login saved")
+            return (200, Data(#"{"data":[{"id":1,"name":"Sunday","startDate":"\#(start)","endDate":"\#(end)"}]}"#.utf8))
+        }
+        let viewModel = MultiTrackViewModel(
+            userDefaults: defaults,
+            churchToolsTokenStorage: InMemoryTokenStorage(token: "saved"),
+            churchToolsURLSession: session
+        )
+        XCTAssertNil(viewModel.autoRecordStatus)
+        viewModel.churchToolsBaseURLString = "https://example.church.tools"
+        // A take stopped or failed while auto record is off must not affect it later.
+        viewModel.recordingPhase = .active(.now)
+        viewModel.stopRecordingByOperator()
+        viewModel.recordingPhase = .idle
+        viewModel.autoRecordScheduler.didFail(now: Date())
+        // An unsaved token must neither be sent nor confirm the server for the saved one.
+        viewModel.churchToolsAPIToken = "typing"
+        viewModel.autoRecordSettings.isEnabled = true
+        XCTAssertNil(viewModel.autoRecordScheduler.retryAfter)
+        viewModel.confirmAutoRecordServer()
+        viewModel.autoRecordTick(now: Date())
+        XCTAssertNil(viewModel.autoRecordFetch.task)
+        viewModel.churchToolsAPIToken = "saved"
+        viewModel.confirmAutoRecordServer()
+        viewModel.autoRecordTick(now: Date())
+        await viewModel.autoRecordFetch.task?.value
+        viewModel.autoRecordTick(now: Date())
+
+        XCTAssertEqual(viewModel.autoRecordStatus?.isWarning, true)
+        XCTAssertEqual(viewModel.autoRecordStatus?.message, "Sunday is not being recorded. Start the audio engine.")
+        XCTAssertTrue(viewModel.recordingPhase == .idle)
+
+        // Companion keeps showing an earlier failure while a retry records.
+        viewModel.recordingError = "Overflow"
+        viewModel.recordingPhase = .active(.now)
+        XCTAssertEqual(viewModel.recordingSnapshot.error, "Overflow")
+        viewModel.recordingPhase = .idle
+
+        // Companion Stop cancels a pending retry.
+        viewModel.autoRecordScheduler.didFail(now: Date())
+        viewModel.stopRecordingByOperator()
+        XCTAssertNil(viewModel.autoRecordScheduler.retryAfter)
+        XCTAssertTrue(viewModel.autoRecordScheduler.windows(settings: viewModel.autoRecordSettings).isEmpty)
+
+        // The same source keeps its times when a refresh fails.
+        StubURLProtocol.setHandler { _ in (500, Data()) }
+        viewModel.autoRecordTick(now: Date().addingTimeInterval(400))
+        await viewModel.autoRecordFetch.task?.value
+        XCTAssertEqual(viewModel.autoRecordScheduler.events.count, 1)
+        XCTAssertNotNil(viewModel.autoRecordFetch.error)
+
+        // A changed server drops them and gets no request until the operator confirms it.
+        viewModel.churchToolsBaseURLString = "https://other.church.tools"
+        viewModel.autoRecordTick(now: Date())
+        viewModel.autoRecordTick(now: Date().addingTimeInterval(60))
+        XCTAssertNil(viewModel.autoRecordFetch.task)
+        XCTAssertTrue(viewModel.autoRecordScheduler.events.isEmpty)
+        XCTAssertEqual(viewModel.autoRecordStatus?.isWarning, true)
+        viewModel.confirmAutoRecordServer()
+        viewModel.autoRecordTick(now: Date().addingTimeInterval(120))
+        XCTAssertNotNil(viewModel.autoRecordFetch.task)
+
+        // Saving another server's token must not leave the previous server confirmed.
+        viewModel.churchToolsBaseURLString = "https://third.church.tools"
+        viewModel.churchToolsAPIToken = "third"
+        viewModel.saveChurchToolsTokenIfNeeded()
+        viewModel.churchToolsBaseURLString = "https://other.church.tools"
+        viewModel.autoRecordTick(now: Date().addingTimeInterval(180))
+        viewModel.autoRecordTick(now: Date().addingTimeInterval(240))
+        XCTAssertNil(viewModel.autoRecordFetch.task)
+
+        // Neither saving on leaving Setup nor enabling with an unsaved token confirms a server.
+        viewModel.confirmAutoRecordServer()
+        viewModel.autoRecordSettings.isEnabled = false
+        viewModel.churchToolsAPIToken = "fourth"
+        viewModel.saveChurchToolsTokenIfNeeded()
+        XCTAssertNil(viewModel.autoRecordSettings.confirmedServerURL)
+        viewModel.autoRecordSettings.confirmedServerURL = "https://other.church.tools"
+        viewModel.churchToolsAPIToken = "typing"
+        viewModel.autoRecordSettings.isEnabled = true
+        XCTAssertNil(viewModel.autoRecordSettings.confirmedServerURL)
+        viewModel.churchToolsAPIToken = "fourth"
+
+        // An upcoming service warns ahead of time while the engine is stopped.
+        viewModel.tracks = [MultiTrackTrackConfiguration(name: "Vox", layout: .mono)]
+        viewModel.tracks[0].isEnabled = true
+        viewModel.tracks[0].isRecordArmed = true
+        viewModel.confirmAutoRecordServer()
+        let upcoming = Date().addingTimeInterval(86_400)
+        viewModel.autoRecordTick(now: Date())
+        viewModel.autoRecordScheduler.events = [ChurchToolsEventSummary(
+            id: 9, title: "Next Sunday", startDate: "", parsedStartDate: upcoming,
+            calendarId: nil, calendarTitle: nil, parsedEndDate: upcoming.addingTimeInterval(3600)
+        )]
+        viewModel.autoRecordTick(now: Date())
+        XCTAssertEqual(viewModel.autoRecordStatus?.message.contains("Next: Next Sunday"), true)
+        XCTAssertEqual(viewModel.autoRecordStatus?.isWarning, true)
+
+        viewModel.autoRecordSettings.isEnabled = false
+        XCTAssertNil(viewModel.autoRecordStatus)
+        XCTAssertNil(viewModel.autoRecordMonitorTask)
+    }
+
     func testRefreshKeepsManualSongAnchoredBetweenChurchToolsSongs() {
         let ct1ID = UUID()
         let manualID = UUID()

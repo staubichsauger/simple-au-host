@@ -38,6 +38,7 @@
 		814B46CED196CA8DC32B9184 /* ChurchToolsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 744977AFC3ED5C45A3B631FF /* ChurchToolsClient.swift */; };
 		8415DA4063F4E02C72826A08 /* SetupTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5E4295D36464DEB688F9EC /* SetupTabView.swift */; };
 		845EF77A005A49F188AE31DE /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2B2D3D79507244C560BDD5E7 /* AVFoundation.framework */; };
+		8872A5217390C3E677F93FFD /* AutoRecordSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA439F7559F2D1478FEC0FCC /* AutoRecordSettingsView.swift */; };
 		89A4FF4BDFC9749AFD068FD6 /* WavesTuneMappingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19F26043BD5EAAD1BECA221C /* WavesTuneMappingTests.swift */; };
 		8F8C510EC0585E87B4880821 /* CompanionControlParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA6D1E8E2F8CEDDB598083DD /* CompanionControlParserTests.swift */; };
 		9B9FA77775BE355D5EC2DD9A /* SessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 399F76F5435BA9B0D035D616 /* SessionStoreTests.swift */; };
@@ -57,6 +58,7 @@
 		C685FF22550A55619A954277 /* MultiTrackViewModel+ChurchTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E7B60735EE39233710C820C /* MultiTrackViewModel+ChurchTools.swift */; };
 		C753E7049EB3983FCCD90943 /* MultiTrackViewModel+Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FE136E3498FEA552559AB16 /* MultiTrackViewModel+Recording.swift */; };
 		C8A541DD77F734BD7EDA0BD4 /* MultiTrackViewModel+Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = E394BD0410D7AEFD62D5F328 /* MultiTrackViewModel+Session.swift */; };
+		D03ADD0AE7A9337FBFC5540E /* AutoRecordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97A36B415FC0D828A09E88A2 /* AutoRecordTests.swift */; };
 		D0B9538F4AACE415C4136764 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EF65396B429CEBE42785FCDC /* Network.framework */; };
 		D280B486257320903FCC613A /* ShowTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAAC86A1A4DB946D3764181D /* ShowTabView.swift */; };
 		D2AEC747F47E1389F6C89836 /* TrackMeterStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F61217B24582C6237E70BD0A /* TrackMeterStore.swift */; };
@@ -65,6 +67,8 @@
 		DA88A40C2B49C756F57749EF /* FloatRingBuffer.c in Sources */ = {isa = PBXBuildFile; fileRef = 2B76015B39F45AB414C53372 /* FloatRingBuffer.c */; };
 		DF2FECF60BD1DA6BBC17122A /* ChurchToolsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A860CC60243FB1CDF53F211D /* ChurchToolsModels.swift */; };
 		DF60FC5665B9105B211A15AD /* MultiTrackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76EF77DA1EA0FE64C3830D58 /* MultiTrackView.swift */; };
+		E995076B590A17B1D719DB33 /* MultiTrackViewModel+AutoRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B9FDCAA0F0C398657278C77 /* MultiTrackViewModel+AutoRecord.swift */; };
+		EF6306FE3EDAC9BFE55D878A /* AutoRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39D8E9E935191A5EB4E450B8 /* AutoRecord.swift */; };
 		F01185DB34C3F70F201D81D7 /* SimpleAUHostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0D8ECFE98AFE6D0D136AED4 /* SimpleAUHostApp.swift */; };
 		F0B4F05FF1639307E8C72CDC /* MultiTrackViewModel+Tune.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83FCA17FB8A686839A6FC4E8 /* MultiTrackViewModel+Tune.swift */; };
 		F77436A931970E79541E4685 /* EngineTelemetryFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 249213DF2813BD877B8CF6B6 /* EngineTelemetryFormatter.swift */; };
@@ -94,8 +98,10 @@
 		2B2D3D79507244C560BDD5E7 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		2B76015B39F45AB414C53372 /* FloatRingBuffer.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = FloatRingBuffer.c; sourceTree = "<group>"; };
 		2B78D0B9A991F4ECB0E65972 /* PluginEditorHosting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginEditorHosting.swift; sourceTree = "<group>"; };
+		2B9FDCAA0F0C398657278C77 /* MultiTrackViewModel+AutoRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiTrackViewModel+AutoRecord.swift"; sourceTree = "<group>"; };
 		2F742772303B188660BE0BCE /* PerformTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformTabView.swift; sourceTree = "<group>"; };
 		399F76F5435BA9B0D035D616 /* SessionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStoreTests.swift; sourceTree = "<group>"; };
+		39D8E9E935191A5EB4E450B8 /* AutoRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoRecord.swift; sourceTree = "<group>"; };
 		3ADE605D87AF80E4A954B67D /* MultiTrackViewModel+Presets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiTrackViewModel+Presets.swift"; sourceTree = "<group>"; };
 		3C01A2877205B69CBC0C74A2 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 		4128C5A4EF8A736A4C6E9B7E /* MultiTrackValidationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiTrackValidationTests.swift; sourceTree = "<group>"; };
@@ -120,12 +126,14 @@
 		8E7B60735EE39233710C820C /* MultiTrackViewModel+ChurchTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MultiTrackViewModel+ChurchTools.swift"; sourceTree = "<group>"; };
 		907616E833D51D8D6FE5502E /* MultiTrackAudioHostController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiTrackAudioHostController.swift; sourceTree = "<group>"; };
 		968B457E902FCA9D5C48BB18 /* CompanionControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionControl.swift; sourceTree = "<group>"; };
+		97A36B415FC0D828A09E88A2 /* AutoRecordTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoRecordTests.swift; sourceTree = "<group>"; };
 		9827D35B900C92850EF1326F /* EmbeddedPluginEditorContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedPluginEditorContainer.swift; sourceTree = "<group>"; };
 		A66BCE5A1B811CB9B105BA83 /* AppCloseCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppCloseCoordinator.swift; sourceTree = "<group>"; };
 		A860CC60243FB1CDF53F211D /* ChurchToolsModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChurchToolsModels.swift; sourceTree = "<group>"; };
 		ADFD68D9171E92B596BBFD73 /* MultiTrackModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiTrackModels.swift; sourceTree = "<group>"; };
 		B64A84293CEFFAB45A362F0F /* SimpleAUHostTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SimpleAUHostTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B6AA349C7C7898472B03F0B7 /* TuneModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneModels.swift; sourceTree = "<group>"; };
+		BA439F7559F2D1478FEC0FCC /* AutoRecordSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoRecordSettingsView.swift; sourceTree = "<group>"; };
 		BBFBDFDA26FBF58E6FB8AEB4 /* FloatRingBuffer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = FloatRingBuffer.h; sourceTree = "<group>"; };
 		BF1AF7EF2ABF9840F38873DA /* ManagedSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedSessionStore.swift; sourceTree = "<group>"; };
 		BFDE0A8E986CFFC7CEAFF831 /* LAME-COPYING.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "LAME-COPYING.txt"; sourceTree = "<group>"; };
@@ -169,6 +177,7 @@
 		04B8506C8FBA5D29112A2F38 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				BA439F7559F2D1478FEC0FCC /* AutoRecordSettingsView.swift */,
 				52A441F27F3C795B666B958E /* ChurchToolsImportSheet.swift */,
 				9827D35B900C92850EF1326F /* EmbeddedPluginEditorContainer.swift */,
 				7A8ADD2C6B9E5FDD36419946 /* EngineStartFailureAlertModifier.swift */,
@@ -211,6 +220,7 @@
 				249213DF2813BD877B8CF6B6 /* EngineTelemetryFormatter.swift */,
 				D3CE6A299323DE532A8E02BD /* MultiTrackValidation.swift */,
 				FD0941FD3FC7AEFD4DE4B7C7 /* MultiTrackViewModel.swift */,
+				2B9FDCAA0F0C398657278C77 /* MultiTrackViewModel+AutoRecord.swift */,
 				8E7B60735EE39233710C820C /* MultiTrackViewModel+ChurchTools.swift */,
 				CC82547D9481A8ACA1AE7092 /* MultiTrackViewModel+CompanionControl.swift */,
 				3ADE605D87AF80E4A954B67D /* MultiTrackViewModel+Presets.swift */,
@@ -226,6 +236,7 @@
 		33CC6ACA86642F0AA569B1A3 /* SimpleAUHostTests */ = {
 			isa = PBXGroup;
 			children = (
+				97A36B415FC0D828A09E88A2 /* AutoRecordTests.swift */,
 				07FF02A0509FCAAABEE76719 /* ChurchToolsIntegrationTests.swift */,
 				EA6D1E8E2F8CEDDB598083DD /* CompanionControlParserTests.swift */,
 				2B1F8C0714001C7E3A3667D8 /* MP3RecordingTests.swift */,
@@ -269,6 +280,7 @@
 		826693847B1860CCFC92C66B /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				39D8E9E935191A5EB4E450B8 /* AutoRecord.swift */,
 				A860CC60243FB1CDF53F211D /* ChurchToolsModels.swift */,
 				ADFD68D9171E92B596BBFD73 /* MultiTrackModels.swift */,
 				4EB8B78E6B4CACF279354A5A /* RecordingSettings.swift */,
@@ -450,6 +462,8 @@
 				A5AA4563A780E0960922A783 /* AppCloseCoordinator.swift in Sources */,
 				7F638E65E16611C30595430D /* AudioEngineTelemetry.swift in Sources */,
 				58E70733817514AA56B4B415 /* AudioHostController.swift in Sources */,
+				EF6306FE3EDAC9BFE55D878A /* AutoRecord.swift in Sources */,
+				8872A5217390C3E677F93FFD /* AutoRecordSettingsView.swift in Sources */,
 				AB438E72BEC51D293DFA07F3 /* BufferedTrackWorkerShard.swift in Sources */,
 				814B46CED196CA8DC32B9184 /* ChurchToolsClient.swift in Sources */,
 				9BAA5ACAB18327D56BC96522 /* ChurchToolsImportSheet.swift in Sources */,
@@ -468,6 +482,7 @@
 				3393D966BCB1DB5A118E1E81 /* MultiTrackModels.swift in Sources */,
 				A12466B071A7C60A30251C54 /* MultiTrackValidation.swift in Sources */,
 				DF60FC5665B9105B211A15AD /* MultiTrackView.swift in Sources */,
+				E995076B590A17B1D719DB33 /* MultiTrackViewModel+AutoRecord.swift in Sources */,
 				C685FF22550A55619A954277 /* MultiTrackViewModel+ChurchTools.swift in Sources */,
 				1CF066997170997077E1A422 /* MultiTrackViewModel+CompanionControl.swift in Sources */,
 				C4BB7DC4FC419714ECAA6F48 /* MultiTrackViewModel+Presets.swift in Sources */,
@@ -503,6 +518,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D03ADD0AE7A9337FBFC5540E /* AutoRecordTests.swift in Sources */,
 				D74962C4A5D5FAF0E613C1F8 /* ChurchToolsIntegrationTests.swift in Sources */,
 				8F8C510EC0585E87B4880821 /* CompanionControlParserTests.swift in Sources */,
 				233214B74AA0983A0B650128 /* MP3RecordingTests.swift in Sources */,

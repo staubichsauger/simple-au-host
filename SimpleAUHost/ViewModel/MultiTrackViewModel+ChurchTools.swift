@@ -60,6 +60,8 @@ extension MultiTrackViewModel {
             try churchToolsPreferencesStore.saveToken(trimmed)
             churchToolsSavedToken = trimmed
             churchToolsTokenError = nil
+            // Leaving Setup also saves, so a new token needs an explicit confirmation.
+            autoRecordSettings.confirmedServerURL = nil
             return true
         } catch {
             churchToolsTokenError = error.localizedDescription
@@ -79,6 +81,7 @@ extension MultiTrackViewModel {
         guard !isTestingChurchToolsConnection else { return }
         persistChurchToolsSettings()
         saveChurchToolsTokenIfNeeded()
+        confirmAutoRecordServer()
 
         let expectedURL = churchToolsBaseURLString
         let expectedToken = churchToolsAPIToken
@@ -123,6 +126,7 @@ extension MultiTrackViewModel {
     ) async throws -> [ChurchToolsEventSummary] {
         persistChurchToolsSettings()
         saveChurchToolsTokenIfNeeded()
+        confirmAutoRecordServer()
         let client = try makeChurchToolsClient()
         let now = Date()
         let calendar = Calendar.current

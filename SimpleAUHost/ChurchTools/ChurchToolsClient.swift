@@ -206,7 +206,10 @@ struct ChurchToolsClient: Sendable {
                 startDate: event.startDate,
                 parsedStartDate: parsedDate,
                 calendarId: calendarID,
-                calendarTitle: calendarTitle
+                calendarTitle: calendarTitle,
+                parsedEndDate: event.endDate.flatMap {
+                    isoFormatterWithFractional.date(from: $0) ?? isoFormatter.date(from: $0)
+                }
             )
         }
 
@@ -444,6 +447,7 @@ private struct EventDTO: Decodable {
     let id: Int
     let name: String?
     let startDate: String
+    let endDate: String?
     let isCanceled: Bool?
     let calendar: CalendarRef?
 }

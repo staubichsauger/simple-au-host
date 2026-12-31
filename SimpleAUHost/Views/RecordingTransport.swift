@@ -20,6 +20,14 @@ struct RecordingTransport: View {
                     Button("Dismiss") { viewModel.recordingError = nil }
                 } message: { Text(error) }
             }
+            if let status = viewModel.autoRecordStatus {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 12))
+                    .foregroundStyle(status.isWarning ? StudioTheme.warning : StudioTheme.secondaryText)
+                    .frame(width: 24, height: 24)
+                    .help("Auto record: \(status.message)")
+                    .accessibilityLabel("Auto record: \(status.message)")
+            }
             switch viewModel.recordingPhase {
             case .idle:
                 Button {
@@ -45,7 +53,7 @@ struct RecordingTransport: View {
                 .opacity(canStartRecording ? 1 : 0.6)
                 .help("Start the engine and arm tracks in Rack to record MP3s")
             case .starting, .active:
-                Button { viewModel.stopRecording() } label: {
+                Button { viewModel.stopRecordingByOperator() } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 9, weight: .bold))

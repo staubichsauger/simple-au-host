@@ -295,6 +295,8 @@ Under **Setup > ChurchTools**, configure your connection once so operators can i
 - **Filter:** Optional comma-separated calendar or event name filter (for example, `10:30, 5pm`). Leave blank to show all events.
 - **Exclude:** Comma-separated words to skip placeholder items (defaults to `Platzhalter, Jingle`).
 
+The same connection and filter supply the service times for [automatic recording](../README.md#record-services-automatically).
+
 > [!NOTE]
 > **macOS Keychain prompt:** When SimpleAUHost saves or reads your ChurchTools login token from macOS Keychain, macOS may ask for your Mac login password to grant access. Click **Always Allow** so you are not prompted again on every launch. Because SimpleAUHost is not yet notarized with Apple, macOS may ask once more after you install an updated build—click **Always Allow** again for the new version.
 

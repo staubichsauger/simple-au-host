@@ -86,7 +86,7 @@ extension MultiTrackViewModel {
             }
 
         case ("POST", "/api/v1/actions/recording/stop"):
-            stopRecording()
+            stopRecordingByOperator()
             return companionControlCommandHTTPResponse()
 
         case ("POST", "/api/v1/actions/tune/enabled"):

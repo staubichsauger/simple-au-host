@@ -16,6 +16,7 @@ struct SetupTabView: View {
                 latencySection
                 RecordingSettingsView(settings: $viewModel.recordingSettings)
                     .disabled(viewModel.recordingPhase != .idle)
+                AutoRecordSettingsView(settings: $viewModel.autoRecordSettings, status: viewModel.autoRecordStatus)
                 startupSection
                 companionSection
                 churchToolsSection
@@ -439,7 +440,10 @@ struct SetupTabView: View {
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
                             .frame(maxWidth: 220)
-                            .onSubmit { viewModel.saveChurchToolsTokenIfNeeded() }
+                            .onSubmit {
+                                viewModel.saveChurchToolsTokenIfNeeded()
+                                viewModel.confirmAutoRecordServer()
+                            }
                             .onChange(of: viewModel.churchToolsAPIToken) { _, _ in
                                 viewModel.handleChurchToolsCredentialsEdited()
                             }
@@ -447,6 +451,7 @@ struct SetupTabView: View {
                         if viewModel.hasUnsavedChurchToolsToken {
                             Button("Save") {
                                 viewModel.saveChurchToolsTokenIfNeeded()
+                                viewModel.confirmAutoRecordServer()
                             }
                             .buttonStyle(StudioSecondaryButtonStyle())
                         }

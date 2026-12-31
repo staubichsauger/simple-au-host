@@ -402,7 +402,7 @@ struct MultiTrackView: View {
                 save: { saveCurrentSessionForClose() },
                 finishRecordingIfNeeded: { completion in
                     guard viewModel.recordingPhase != .idle else { return false }
-                    viewModel.stopRecording()
+                    viewModel.stopRecordingByOperator()
                     viewModel.controller.recorder.finishBeforeExit(completion)
                     return true
                 }

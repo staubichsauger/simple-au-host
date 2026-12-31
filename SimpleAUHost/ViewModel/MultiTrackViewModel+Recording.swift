@@ -20,7 +20,7 @@ extension MultiTrackViewModel {
         }
         let seconds = Int(start.duration(to: .now).components.seconds)
         let duration = String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-        return RecordingSnapshot(active: true, duration: duration, error: nil)
+        return RecordingSnapshot(active: true, duration: duration, error: recordingError)
     }
 
     var hasArmedTracks: Bool { tracks.contains { $0.isEnabled && $0.isRecordArmed } }
@@ -37,16 +37,22 @@ extension MultiTrackViewModel {
                 if self?.recordingPhase == .starting { self?.recordingPhase = .active(.now) }
             },
             completed: { [weak self] failure in
-                self?.recordingError = failure
+                // Starting a take clears old errors, except when auto record retries.
+                if let failure {
+                    self?.recordingError = failure
+                    self?.autoRecordScheduler.didFail(now: Date())
+                }
                 self?.recordingPhase = .idle
             }
         )
         recordingError = nil
         recordingPhase = .starting
+        autoRecordScheduler.clearRetry()
     }
 
     func stopRecording() {
         guard recordingPhase != .idle else { return }
+        autoRecordScheduler.didStop()
         recordingPhase = .finishing
         controller.recorder.stop()
     }
