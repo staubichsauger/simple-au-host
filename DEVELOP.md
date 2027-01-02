@@ -131,6 +131,8 @@ The engine enumerates devices and installed Audio Unit effects through `AudioHos
 
 The app uses one selected device for both input and output. There is no aggregate-device management or sample-rate conversion path.
 
+Some plugins (Defeedback, for example) render on threads of their own that they leave at the default priority. `raisePluginHelperThreads()` lifts these above normal apps while the engine runs. Otherwise any activity on the Mac delays the audio.
+
 Microphone permission gating happens in the view model before the controller is started.
 
 The project links `Network.framework`; the local Companion control surface is an in-process HTTP server, not a separate helper app or daemon.

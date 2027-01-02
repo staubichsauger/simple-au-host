@@ -42,6 +42,8 @@ extension MultiTrackAudioHostController {
         }
 
         func start() {
+            // Before the audio starts, so the first blocks already benefit.
+            raisePluginHelperThreads()
             queue.async { self.lastProgress = .now }
             timer.activate()
         }
@@ -67,6 +69,7 @@ extension MultiTrackAudioHostController {
                 if runtime.hasExceededCallbackCapacity { onFault(.callbackTooLarge) }
                 return
             }
+            raisePluginHelperThreads()
             let isAudioThreadBlocked = checkPlugins()
             checkHardware(isAudioThreadBlocked: isAudioThreadBlocked)
             reportInvalidAudio()

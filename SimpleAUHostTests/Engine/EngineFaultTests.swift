@@ -21,6 +21,36 @@ final class EngineFaultTests: XCTestCase {
         return true
     }
 
+    // MARK: Plugins with threads of their own
+
+    /// Without this, audio waits for plugin threads that compete with every other app on the Mac.
+    func testThreadsOfPluginsRunAboveOtherAppsButBelowTheAudio() throws {
+        let end = DispatchSemaphore(value: 0)
+        defer { for _ in 0..<3 { end.signal() } }
+        /// A thread that lives until the test ends.
+        func thread(_ start: (@escaping @Sendable () -> Void) -> Void) -> thread_t {
+            let port = AtomicCounter()
+            start {
+                port.store(UInt64(pthread_mach_thread_np(pthread_self())))
+                end.wait()
+            }
+            XCTAssertTrue(waitUntil { port.load() != 0 })
+            return thread_t(port.load())
+        }
+        let early = thread { Thread(block: $0).start() }
+        let pooled = thread { DispatchQueue.global(qos: .default).async(execute: $0) }
+        let pooledPriority = threadPriority(pooled)
+        XCTAssertEqual(threadPriority(early), 31)
+
+        let simulation = EngineSimulation(tuning: quickTuning) { _ in [.init(latencyClass: .buffered)] }
+        try simulation.start()
+        XCTAssertEqual(threadPriority(early), pluginHelperPriority)
+        let late = thread { Thread(block: $0).start() }
+        XCTAssertTrue(waitUntil { threadPriority(late) == pluginHelperPriority })
+        XCTAssertEqual(threadPriority(pooled), pooledPriority)
+        simulation.stop()
+    }
+
     // MARK: Hanging plugins
 
     func testHungPluginOnlySilencesItsOwnTrackAndComesBack() throws {
