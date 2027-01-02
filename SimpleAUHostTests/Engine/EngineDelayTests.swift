@@ -37,9 +37,12 @@ final class EngineDelayTests: XCTestCase {
     }
 
     func testPlanMeansWhatTheSettingsSay() {
-        let plan = TrackLatencyPlan(latencyClass: .buffered, settings: settings(128), hardwareBufferSize: 32)
-        XCTAssertEqual(plan, .init(latencyClass: .broadcast, settings: settings(128), hardwareBufferSize: 32))
-        XCTAssertEqual([plan.delayFrames, plan.blockFrames, plan.renderWindowFrames], [128, 64, 96])
+        for hardware in [32, 64, 128] {
+            let buffered = TrackLatencyPlan(latencyClass: .buffered, settings: settings(128), hardwareBufferSize: hardware)
+            XCTAssertEqual([buffered.delayFrames, buffered.blockFrames, buffered.renderWindowFrames], [128, hardware, 128])
+        }
+        let broadcast = TrackLatencyPlan(latencyClass: .broadcast, settings: settings(512), hardwareBufferSize: 64)
+        XCTAssertEqual([broadcast.delayFrames, broadcast.blockFrames, broadcast.renderWindowFrames], [512, 256, 320])
         let preroll = TrackLatencyPlan(latencyClass: .broadcast, settings: settings(512, preroll: 3), hardwareBufferSize: 64)
         XCTAssertEqual([preroll.delayFrames, preroll.blockFrames, preroll.renderWindowFrames], [1536, 512, 1088])
     }
@@ -49,7 +52,7 @@ final class EngineDelayTests: XCTestCase {
         for count in [1, 2, 3, 8, 16] {
             try assertExactDelay(EngineSimulation { clock in
                 (0..<count).map { index in
-                    .init(latencyClass: .buffered, plugins: [TestPluginScript(clock: clock) { _, _ in Double(index % 4) * 5 }])
+                    .init(latencyClass: .buffered, plugins: [TestPluginScript(clock: clock) { _, frames in Double(index % 4 * frames) * 0.08 }])
                 }
             }, cycles: 3_000)
         }
@@ -219,9 +222,10 @@ final class EngineDelayTests: XCTestCase {
     /// Replays the same load with the buffer the app suggests. There must be no gap left.
     func testRecommendedBufferRemovesTheGaps() throws {
         for (latencyClass, preroll) in [(TrackLatencyClass.buffered, 1), (.broadcast, 1), (.broadcast, 2)] {
-            for (average, spike) in [(0.5, 150.0), (0.3, 500), (0.8, 100), (0.1, 2_000)] {
+            for (average, spike) in [(0.5, 150.0), (0.3, 500), (0.8, 150), (0.1, 2_000)] {
                 let cost: @Sendable (Int, Int) -> Double = { call, frames in
-                    Double(frames) * average + (call % 60 == 30 ? spike : 0)
+                    // Spikes at the same points of the audio, whatever the block size.
+                    Double(frames) * average + ((call * frames + 1_920) % 3_840 < frames ? spike : 0)
                 }
                 let first = EngineSimulation(settings: settings(128, preroll: preroll)) { clock in
                     [.init(latencyClass: latencyClass, plugins: [TestPluginScript(clock: clock, cost: cost)])]

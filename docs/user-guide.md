@@ -265,17 +265,27 @@ Pick a **Buffer size** from the menu, or type a custom frame count within the su
 
 SimpleAUHost lets low-latency live tracks and heavy broadcast tracks coexist on the same hardware buffer:
 
-| Class | How it runs | Best for |
-| --- | --- | --- |
-| **Realtime** | Directly on the hardware audio callback | Live vocal tuning, stage monitoring, latency-critical paths |
-| **Buffered** | Background worker with a fixed delay | Heavier inserts where a little extra latency is fine |
-| **Broadcast/Post** | Background worker in large blocks + safety preroll | Livestream, recording, or mastering chains where zero dropouts matter most |
+| Class | Added latency | Plugins receive blocks of | Best for |
+| --- | --- | --- | --- |
+| **Realtime** | None | The hardware buffer | Live vocal tuning, stage monitoring, latency-critical paths |
+| **Buffered** | The Buffered size | The hardware buffer | Heavy plugins or ones with uneven load, such as de-feedback, where a little extra latency is fine |
+| **Broadcast/Post** | The Broadcast/Post size × preroll | Half the Broadcast/Post size at `1×`, the full size from `2×` | Livestream, recording, or mastering chains where latency doesn't matter |
 
-- **The delay is exactly what you set.** Realtime adds none. Buffered adds its buffer, and Broadcast/Post adds its buffer × preroll. Setup shows the result next to each field. It is the same after every start and never grows while the engine runs. Audio that is not ready in time becomes a short, counted gap instead of extra delay.
-- **Realtime** tracks share one hardware buffer of time. With **Render on several cores** (on by default), separate tracks render at the same time when one core would get tight. This does not change the delay. Plugins within one track always run one after another, so heavy AI/ML plugins such as de-feedback or noise reduction still belong on **Buffered** or **Broadcast/Post**.
-- **Buffered** and **Broadcast/Post** internal sizes must be whole multiples of the hardware buffer (at least 1×). Type a number and press `Return` (or click the confirm button that appears when edited).
-- At `1×`, half of the buffer collects audio and the other half is time to render it, so plugins receive blocks of half the buffer. From `2×`, they receive blocks of the full buffer.
-- **Broadcast preroll** (`1×`, `2×`, or `3×` of the Broadcast buffer) trades a fixed extra delay for more time to render.
+**These sizes are added latency, not total latency.** Every track, including Realtime, has the round trip of your interface: the hardware buffer once at the input and once at the output, plus a fixed amount for the interface and its connection. Buffered and Broadcast/Post come on top of that:
+
+| Hardware buffer `64` | Hardware buffers (in + out) | Added | Total, without the interface's fixed amount |
+| --- | --- | --- | --- |
+| Realtime | 128 | 0 | 128 frames (2.7 ms at 48 kHz) |
+| Buffered `128` | 128 | 128 | 256 frames (5.3 ms) |
+| Broadcast/Post `512`, preroll `1×` | 128 | 512 | 640 frames (13.3 ms) |
+
+A smaller hardware buffer therefore makes every track faster, but the added part stays the same. Plugins with internal look-ahead add their own latency as well.
+
+- **The added latency is exactly what you set.** Setup shows it next to each field, and **Rack** shows it for each track including plugin look-ahead. It is the same after every start and never grows while the engine runs. Audio that is not ready in time becomes a short, counted gap instead of extra delay.
+- **Realtime** tracks share one hardware buffer of time. With **Render on several cores** (on by default), separate tracks render at the same time when one core would get tight. This does not change the delay. Plugins within one track always run one after another, so heavy AI/ML plugins such as de-feedback or noise reduction still belong on **Buffered** or **Broadcast/Post**. A Realtime track that is late can interrupt all tracks.
+- **Buffered** gives plugins all of the added latency to render a block: `128` means 128 frames of time, whatever the hardware buffer. This absorbs plugins that are quick most of the time but need much longer now and then. It does not lower the CPU load, because the blocks are no larger than in Realtime. If a plugin is late anyway, Realtime tracks are not affected.
+- **Broadcast/Post** collects large blocks first, which lowers the CPU load of many plugins. At `1×`, collecting uses up to half of the added latency and the rest is time to render. Each further **Broadcast preroll** step (`2×`, `3×`) adds another full buffer of latency as time to render.
+- **Buffered** and **Broadcast/Post** sizes must be whole multiples of the hardware buffer (at least 1×). Type a number and press `Return` (or click the confirm button that appears when edited).
 
 **Good starting points:**
 
@@ -284,7 +294,7 @@ SimpleAUHost lets low-latency live tracks and heavy broadcast tracks coexist on 
 - **Broadcast/Post:** `4×` to `16×` the hardware buffer.
 - **Broadcast preroll:** Start at `1×` and raise only if needed.
 
-Always test your actual plugins during a rehearsal with **Show > Diagnostics** open. Remember that plugins with internal look-ahead add latency on top of host buffers.
+Always test your actual plugins during a rehearsal with **Show > Diagnostics** open.
 
 ### Companion status
 

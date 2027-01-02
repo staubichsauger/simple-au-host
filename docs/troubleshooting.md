@@ -152,7 +152,7 @@ SimpleAUHost stores your ChurchTools login token in **macOS Keychain** so it sta
    - Increase the **hardware buffer size** in **Setup**.
    - Move non-monitoring tracks (like livestream or recording paths) from **Realtime** to **Buffered** or **Broadcast/Post**.
    - Set the recommended **Buffered** or **Broadcast/Post** buffer size.
-   - Raise **Broadcast preroll** (`2×` or `3×`).
+   - Raise **Broadcast preroll** (`2×` or `3×`). Like a larger buffer, this adds latency to these tracks.
    - Bypass heavy or look-ahead plugins to find the culprit.
    - Close other CPU-heavy apps.
 

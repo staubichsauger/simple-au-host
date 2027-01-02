@@ -76,7 +76,8 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
   - its own dropout counters.
 - Track latency class changes execution strategy:
   - `realtime`: process within the hardware callback, with helper threads when one core would get tight.
-  - `buffered` / `broadcast`: process on shared background workers with a fixed delay.
+  - `buffered`: process on shared background workers in blocks of the hardware buffer. The set buffer is added latency and entirely time to render.
+  - `broadcast`: the same in large blocks, which save CPU but take part of the added latency to collect.
 - **Delay is fixed and depends on settings only.** Never add a margin, adapt a buffer, or queue late audio. Late audio becomes a counted gap, is logged, and leads to a buffer recommendation for the user.
 - The multi-track input callback captures **all** hardware input channels into per-channel buffers, then each track runtime reads only the configured channel span.
 - Enabled tracks must use exclusive output channels. The view model validates output routing before the engine starts, so each track writes only to its configured hardware output span and no final-stage track summing is expected.

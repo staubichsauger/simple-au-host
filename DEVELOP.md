@@ -154,7 +154,19 @@ Each enabled track becomes a private `TrackRuntime` instance that owns:
 Track latency class changes execution strategy:
 
 - `realtime` processes within the hardware callback. Helper threads share the work when one core would get tight. The callback waits for them, so this adds no delay.
-- `buffered` and `broadcast` process on shared background workers with a fixed delay.
+- `buffered` processes on shared background workers in blocks of the hardware buffer. All of its delay is time to render.
+- `broadcast` processes on shared background workers in large blocks, which save CPU. Part of its delay goes into collecting them.
+
+`TrackLatencyPlan` derives these values when the engine starts. They depend on settings only and stay fixed while it runs. The delay is added latency: it comes on top of the hardware round trip, which Realtime tracks have too.
+
+| Class | Added delay | Block | Time to render a block |
+| --- | --- | --- | --- |
+| `realtime` | 0 | Hardware buffer | Less than one hardware buffer, shared by all Realtime tracks |
+| `buffered` | Buffer | Hardware buffer | The delay |
+| `broadcast`, preroll 1 | Buffer | Half the buffer | Delay − block + hardware buffer |
+| `broadcast`, preroll 2 or 3 | Buffer × preroll | Buffer | Delay − block + hardware buffer |
+
+Blocks are whole multiples of the hardware buffer and never smaller than it. The hardware buffer counts as time to render because the first part of a block is already collected by the input callback that Realtime tracks wait for, too.
 
 The multi-track input callback captures all hardware input channels into per-channel buffers, then each track runtime reads only the configured channel span.
 

@@ -167,7 +167,7 @@ struct SetupTabView: View {
                 }
 
                 StudioFormRow("") {
-                    Text("Internal sizes must be multiples of the hardware buffer.")
+                    Text("Added on top of the interface's own latency. Sizes must be multiples of the hardware buffer.")
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.mutedText)
                 }

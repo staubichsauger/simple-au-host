@@ -9,9 +9,9 @@ A concise feature inventory for SimpleAUHost. For step-by-step workflows, see th
 - Ordered Audio Unit insert chains per track
 - Live embedded and pop-out plugin editors
 - Per-track latency classes:
-  - **Realtime** — runs directly on the hardware audio callback
-  - **Buffered** — runs on a background worker with a fixed delay of exactly the set buffer
-  - **Broadcast/Post** — runs on a background worker with a fixed delay of the set buffer × preroll (`1×`–`3×`)
+  - **Realtime** — runs directly on the hardware audio callback and adds no latency
+  - **Buffered** — runs on a background worker with a fixed added latency of exactly the set buffer, all of it time to render
+  - **Broadcast/Post** — runs on a background worker in large blocks, with a fixed added latency of the set buffer × preroll (`1×`–`3×`)
 - Live diagnostics for dropouts, exact delay, and render time, with a recommended buffer size when audio was late
 - Event log of late audio, device problems, restarts, and plugin failures
 

@@ -56,11 +56,13 @@ Live vocal tuning needs ultra-low latency, while a livestream mastering chain ne
 
 SimpleAUHost lets you pick a latency class for each track:
 
-- **Realtime** — Runs directly on the hardware buffer for minimal latency (live tuning, monitors).
-- **Buffered** — Runs on a background worker with a fixed delay for heavier inserts.
-- **Broadcast/Post** — Uses large blocks plus configurable safety preroll for resilient stream or mastering chains.
+- **Realtime** — Runs directly on the hardware buffer and adds no latency (live tuning, monitors).
+- **Buffered** — Adds its buffer as latency and gives plugins all of it to render (heavy or uneven plugins, such as de-feedback).
+- **Broadcast/Post** — Adds its buffer × preroll as latency and uses large blocks that save CPU (stream or mastering chains).
 
-The added delay is exactly what you set and never drifts. If a plugin needs more time, the app recommends a buffer size instead of adding delay on its own.
+These values are **added latency**: they come on top of your interface's own round trip, which every track has. The added delay is exactly what you set and never drifts. [How the classes work](docs/user-guide.md#latency-classes--internal-buffers)
+
+If a plugin needs more time, the app recommends a buffer size instead of adding delay on its own.
 
 ![SimpleAUHost Setup view showing hardware buffer and per-class internal buffer sizes](docs/images/latency-setup.jpg)
 

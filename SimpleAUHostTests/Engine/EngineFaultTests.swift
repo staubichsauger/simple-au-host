@@ -429,7 +429,7 @@ final class EngineFaultTests: XCTestCase {
         }
         try simulation.start()
         simulation.run(cycles: 100)
-        XCTAssertEqual(scripts.map { Set($0.blockSizes) }, [[32], [64], [256]])
+        XCTAssertEqual(scripts.map { Set($0.blockSizes) }, [[32], [32], [256]])
         simulation.stop()
     }
 }

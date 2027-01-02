@@ -17,8 +17,7 @@ struct TrackLatencyPlan: Equatable, Sendable {
 
     init(latencyClass: TrackLatencyClass, settings: MultiTrackLatencyBufferSettings, hardwareBufferSize: Int) {
         let hardware = max(1, hardwareBufferSize)
-        let buffer: Int
-        let multiplier: Int
+        let largestBlock: Int
         switch latencyClass {
         case .realtime:
             delayFrames = 0
@@ -26,16 +25,18 @@ struct TrackLatencyPlan: Equatable, Sendable {
             renderWindowFrames = hardware
             return
         case .buffered:
-            buffer = max(hardware, settings.bufferedFrames)
-            multiplier = 1
+            // Nothing to collect beyond a hardware buffer, so the whole delay is time to render. This
+            // class is for plugins with uneven render times, which need that more than large blocks.
+            delayFrames = max(hardware, settings.bufferedFrames)
+            largestBlock = hardware
         case .broadcast:
-            buffer = max(hardware, settings.broadcastFrames)
-            multiplier = max(1, settings.broadcastPrerollMultiplier)
+            // Large blocks save CPU, but collecting them takes time from the delay. Without preroll, one
+            // buffer has to cover collecting and rendering, so a block is half of it.
+            let buffer = max(hardware, settings.broadcastFrames)
+            let multiplier = max(1, settings.broadcastPrerollMultiplier)
+            delayFrames = buffer * multiplier
+            largestBlock = multiplier > 1 ? buffer : buffer / 2
         }
-        delayFrames = buffer * multiplier
-        // One buffer of delay has to cover both collecting a block and rendering it, so a block is
-        // half the buffer. With preroll, the extra buffers are the render time.
-        let largestBlock = multiplier > 1 ? buffer : buffer / 2
         blockFrames = max(hardware, largestBlock / hardware * hardware)
         // A block is complete one callback before the next one plays, which adds one buffer.
         renderWindowFrames = delayFrames / hardware * hardware - blockFrames + hardware
