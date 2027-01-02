@@ -87,6 +87,26 @@ final class CrashRecoveryTests: XCTestCase {
         studio.viewModel.prepareForNormalExit()
     }
 
+    /// Plugins have to be released before the process ends, but a hanging one must not keep the app open.
+    func testQuittingStopsTheEngineFirst() async throws {
+        for hangs in [false, true] {
+            let studio = SimulatedStudio()
+            XCTAssertFalse(studio.viewModel.finishAudioBeforeExit {}, "Nothing to wait for.")
+            let plugin = TestPluginScript()
+            if hangs { plugin.hangsAtCall = 2 }
+            try await studio.start(with: plugin)
+            for _ in 0..<20 { studio.hardware.run() }
+            if hangs { try await studio.wait("the plugin hangs") { plugin.blockSizes.count > 2 } }
+            let (mayExit, begin) = (Locked(false), ContinuousClock.now)
+            XCTAssertTrue(studio.viewModel.finishAudioBeforeExit { mayExit.withLock { $0 = true } })
+            try await studio.wait("the app may exit") { mayExit.withLock { $0 } }
+            if !hangs { XCTAssertNil(studio.viewModel.controller.currentRuntime) }
+            XCTAssertLessThan(ContinuousClock.now - begin, .seconds(hangs ? 7 : 2))
+            plugin.releaseHang()
+            try await studio.wait("the engine stopped") { !studio.viewModel.isStoppingEngine }
+        }
+    }
+
     /// A plugin may crash before the first snapshot is written.
     func testEngineStaysOffAfterRepeatedCrashesWithoutASnapshot() async throws {
         let studio = SimulatedStudio(recoveryStore: store)

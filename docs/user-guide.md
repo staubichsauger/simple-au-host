@@ -244,7 +244,7 @@ SimpleAUHost gives you three ways to reuse track processing (all found in a trac
 
 Each class also shows how much time it needed at most, such as `used 48 of 128 fr`. If a class needs more than it has, its audio drops out and a **buffer recommendation** appears below the table. SimpleAUHost never changes a buffer on its own.
 
-- **Events:** Lists late audio with the recommended buffer size, device problems, restarts, and plugins that stopped responding or produced invalid audio. The magnifier button shows the complete log in Finder (`~/Library/Logs/SimpleAUHost/engine.log`). Events are recorded even while **Live** is off.
+- **Events:** Lists late audio with the recommended buffer size, device problems, restarts, and plugins that stopped responding or produced invalid audio. The magnifier button shows the log in Finder (`~/Library/Logs/SimpleAUHost/engine.log`). At 2 MB, which is well over 10,000 events, it becomes `engine.previous.log` and a new one starts. Events are recorded even while **Live** is off.
 
 > [!NOTE]
 > Live telemetry only runs while the **Show** tab is open, **Live** is switched on, and the engine is running—so it adds zero overhead while you are in **Perform**.

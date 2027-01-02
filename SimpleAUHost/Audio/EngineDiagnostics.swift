@@ -131,6 +131,9 @@ final class EngineEventLog: @unchecked Sendable {
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
+    /// Returns once everything recorded so far is in the file.
+    func flush() { fileQueue.sync {} }
+
     private func append(_ event: EngineEvent) {
         guard let fileURL else { return }
         let line = "\(event.date.formatted(.iso8601)) \(event.severity.rawValue.uppercased()) \(event.message)\n"

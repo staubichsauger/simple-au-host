@@ -408,12 +408,7 @@ struct MultiTrackView: View {
                 hasUnsavedChanges: { viewModel.hasUnsavedChangesIncludingLivePlugins() },
                 documentName: { viewModel.currentSessionName },
                 save: { saveCurrentSessionForClose() },
-                finishRecordingIfNeeded: { completion in
-                    guard viewModel.recordingPhase != .idle else { return false }
-                    viewModel.stopRecordingByOperator()
-                    viewModel.controller.recorder.finishBeforeExit(completion)
-                    return true
-                },
+                finishAudioIfNeeded: { viewModel.finishAudioBeforeExit($0) },
                 willTerminate: { viewModel.prepareForNormalExit() }
             )
         )

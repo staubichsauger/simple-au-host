@@ -109,10 +109,28 @@ extension MultiTrackViewModel {
 
     // MARK: Exit
 
+    /// Stops the engine, which releases the plugins, and completes a running take. Returns false if
+    /// there is nothing to wait for.
+    func finishAudioBeforeExit(_ completion: @escaping @MainActor @Sendable () -> Void) -> Bool {
+        guard isRunning || recordingPhase != .idle else { return false }
+        if recordingPhase != .idle { stopRecordingByOperator() }
+        if isRunning { beginStoppingEngine(finalStatusMessage: "Stopped.") }
+        Task {
+            // A plugin that hangs must not keep the app open.
+            let limit = ContinuousClock.now + .seconds(5)
+            while isStoppingEngine, ContinuousClock.now < limit { try? await Task.sleep(for: .milliseconds(20)) }
+            controller.recorder.finishBeforeExit(completion)
+        }
+        return true
+    }
+
     func prepareForNormalExit() {
         crashRelauncher?.disarm()
         recoverySnapshotTask?.cancel()
         recoveryStore?.finish()
+        // Nothing runs after this, so what is still on its way has to be written now.
+        controller.eventLog.flush()
+        UserDefaults.standard.synchronize()
     }
 
     /// For when a plugin blocks the audio thread: a new process is the only way back to audio.
