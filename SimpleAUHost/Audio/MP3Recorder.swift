@@ -10,11 +10,9 @@ final class RecordingTap: @unchecked Sendable {
     fileprivate init(state: AtomicCounter) { self.state = state }
 
     private let gate = AtomicCounter() // 0 offline, 1 ready, 2 copying
-    private let failed = AtomicCounter()
     private var routes: [RecordingRoute] = []
 
     fileprivate func install(_ newRoutes: [RecordingRoute]) {
-        failed.reset()
         guard !newRoutes.isEmpty else { return }
         routes = newRoutes
         gate.store(1)
@@ -28,40 +26,47 @@ final class RecordingTap: @unchecked Sendable {
         routes.removeAll()
     }
 
-    fileprivate var didFail: Bool { failed.load() != 0 }
-
     @inline(__always)
     func capture(_ buffers: UnsafeMutableAudioBufferListPointer, frames: UInt32) {
-        guard gate.load() == 1, state.load() == MP3Recorder.capturing, failed.load() == 0,
+        guard gate.load() == 1, state.load() == MP3Recorder.capturing,
               gate.compareExchange(expected: 1, desired: 2) else { return }
         defer { gate.store(1) }
-        for route in routes {
-            guard route.copy(buffers, frames: frames) else {
-                failed.store(1)
-                return
-            }
-        }
+        for route in routes { route.copy(buffers, frames: frames) }
     }
 }
 
-private struct RecordingRoute {
+/// One track's way from the audio callback to its file. A route that fails stays silent, all others
+/// continue.
+private final class RecordingRoute: Sendable {
+    /// How long a disk may stall before audio is lost. At 48 kHz this is 4 MB per channel.
+    static let bufferedSeconds = 20
+
     let source: RecordingSource
     let offset: Int
     let rings: [FloatRingBuffer]
+    private let failed = AtomicCounter()
+    var didFail: Bool { failed.load() != 0 }
+    /// Nobody reads this route anymore.
+    func close() { failed.store(1) }
 
     init(track: MultiTrackTrackConfiguration, rate: Int) throws {
         source = track.recordingSource
         offset = (source == .preFX ? track.inputStartChannel : track.outputStartChannel) - 1
         rings = try (0..<track.channelCount).map { _ in
             let ring = FloatRingBuffer()
-            guard ring.initialize(minimumCapacity: UInt32(rate * 4)) else {
+            guard ring.initialize(minimumCapacity: UInt32(rate * Self.bufferedSeconds)) else {
                 throw AudioHostError("Could not allocate recording buffers.")
             }
             return ring
         }
     }
 
-    func copy(_ buffers: UnsafeMutableAudioBufferListPointer, frames: UInt32) -> Bool {
+    func copy(_ buffers: UnsafeMutableAudioBufferListPointer, frames: UInt32) {
+        guard !didFail else { return }
+        if !write(buffers, frames: frames) { failed.store(1) }
+    }
+
+    private func write(_ buffers: UnsafeMutableAudioBufferListPointer, frames: UInt32) -> Bool {
         guard offset >= 0, offset + rings.count <= buffers.count else { return false }
         for index in rings.indices {
             let buffer = buffers[offset + index]
@@ -131,6 +136,9 @@ private extension RecordingSettings {
 /// All encoder and file operations are confined to the recording thread.
 private final class MP3Writer {
     let route: RecordingRoute
+    let name: String
+    private(set) var failure: String?
+    private var canWrite = true
     private let encoder: lame_t
     private let file: FileHandle
     private static let block = 4096
@@ -140,6 +148,7 @@ private final class MP3Writer {
 
     init(track: MultiTrackTrackConfiguration, rate: Int, settings: RecordingSettings, url: URL) throws {
         route = try RecordingRoute(track: track, rate: rate)
+        name = track.name
         guard let handle = lame_init() else { throw AudioHostError("Cannot initialize LAME.") }
         do {
             try settings.configure(handle, channels: track.channelCount, inputRate: rate)
@@ -164,13 +173,43 @@ private final class MP3Writer {
 
     private static func readPCM(from ring: FloatRingBuffer, into samples: inout [Float], count: Int) {
         _ = ring.read(into: &samples, count: UInt32(count))
-        // LAME rejects an entire block for one NaN or infinity. Repair only the worker's copy.
-        for index in 0..<count where !samples[index].isFinite {
-            samples[index] = 0
+        // LAME rejects a block with a NaN, infinity or extremely loud sample, which would end the
+        // file. Repair only the worker's copy. Normal overs up to +24 dBFS stay untouched.
+        for index in 0..<count where !(abs(samples[index]) <= 16) {
+            samples[index] = samples[index].isFinite ? (samples[index] < 0 ? -16 : 16) : 0
         }
     }
 
-    func drain() throws {
+    /// Encodes what arrived since the last call. Returns false once this track has failed.
+    func encodeAvailable() -> Bool {
+        guard failure == nil else { return false }
+        do {
+            try drain()
+            noteLostAudio()
+        } catch {
+            failure = error.localizedDescription
+            canWrite = false
+            route.close()
+        }
+        return failure == nil
+    }
+
+    private func noteLostAudio() {
+        if failure == nil, route.didFail { failure = "The disk was too slow, or the audio channel is missing." }
+    }
+
+    /// Closes the file. A track that lost audio keeps everything up to there, and one that cannot be
+    /// written keeps what was written until then.
+    func close() {
+        do {
+            if canWrite { try finish() } else { try file.close() }
+        } catch {
+            failure = failure ?? error.localizedDescription
+        }
+        noteLostAudio()
+    }
+
+    private func drain() throws {
         // Snapshot the shared readable prefix so a slow encoder cannot starve the next track.
         let rings = route.rings
         var remaining = Int(rings.map { $0.availableRead() }.min() ?? 0)
@@ -187,7 +226,7 @@ private final class MP3Writer {
         }
     }
 
-    func finish() throws {
+    private func finish() throws {
         try drain()
         let capacity = Int32(bytes.count)
         let size = lame_encode_flush(encoder, &bytes, capacity)
@@ -233,6 +272,7 @@ final class MP3Recorder: @unchecked Sendable {
         settings: RecordingSettings = RecordingSettings(),
         root: URL? = nil,
         started: @escaping @MainActor @Sendable (URL) -> Void,
+        trackFailed: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         completed: @escaping @MainActor @Sendable (String?) -> Void
     ) throws {
         let armed = tracks.filter { $0.isEnabled && $0.isRecordArmed }
@@ -246,7 +286,7 @@ final class MP3Recorder: @unchecked Sendable {
             let failure: String?
             do {
                 failure = try prepareAndRecord(
-                    tracks: armed, rate: Int(sampleRate.rounded()), settings: settings, root: root, started: started
+                    tracks: armed, rate: Int(sampleRate.rounded()), settings: settings, root: root, started: started, trackFailed: trackFailed
                 )
             } catch {
                 failure = error.localizedDescription
@@ -285,7 +325,8 @@ final class MP3Recorder: @unchecked Sendable {
         rate: Int,
         settings: RecordingSettings,
         root: URL?,
-        started: @escaping @MainActor @Sendable (URL) -> Void
+        started: @escaping @MainActor @Sendable (URL) -> Void,
+        trackFailed: @escaping @MainActor @Sendable (String) -> Void
     ) throws -> String? {
         guard state.load() == Self.preparing else { return nil }
         let folder = try SAHManagedSessionStore.createRecordingDirectory(rootDirectoryURL: root, destination: settings.directory)
@@ -317,7 +358,7 @@ final class MP3Recorder: @unchecked Sendable {
         }
         published = true
         DispatchQueue.main.async { started(folder) }
-        return record(writers, scheduling: settings.scheduling)
+        return record(writers, scheduling: settings.scheduling, trackFailed: trackFailed)
     }
 
     func stop() {
@@ -333,34 +374,35 @@ final class MP3Recorder: @unchecked Sendable {
         workerLifetime.notify(queue: .main) { completion() }
     }
 
-    private func record(_ writers: [MP3Writer], scheduling: RecordingSettings.Scheduling) -> String? {
-        let rings = writers.flatMap { $0.route.rings }
+    /// Runs until the take is stopped or no track is left. Returns what went wrong, if anything.
+    private func record(
+        _ writers: [MP3Writer],
+        scheduling: RecordingSettings.Scheduling,
+        trackFailed: @escaping @MainActor @Sendable (String) -> Void
+    ) -> String? {
         var priority = RecordingWorkerPriority()
-        var failure: String?
-        do {
-            while state.load() == Self.capturing && !input.didFail && !output.didFail {
-                if !priority.catchingUp { Thread.sleep(forTimeInterval: 0.02) }
-                if scheduling == .adaptive { priority.update(for: rings) }
-                try autoreleasepool {
-                    for writer in writers { try writer.drain() }
+        var active = writers
+        while state.load() == Self.capturing, !active.isEmpty {
+            if !priority.catchingUp { Thread.sleep(forTimeInterval: 0.02) }
+            if scheduling == .adaptive { priority.update(for: active.flatMap(\.route.rings)) }
+            autoreleasepool {
+                active.removeAll { writer in
+                    guard !writer.encodeAvailable() else { return false }
+                    let message = Self.failureMessage([writer])
+                    DispatchQueue.main.async { trackFailed(message) }
+                    return true
                 }
             }
-        } catch {
-            failure = error.localizedDescription
         }
         stop()
         input.retire()
         output.retire()
-        if input.didFail || output.didFail {
-            failure = failure ?? "Recording buffer overflow or unavailable audio channel. The take is incomplete."
-        }
-        for writer in writers {
-            do {
-                try writer.finish()
-            } catch {
-                failure = failure ?? error.localizedDescription
-            }
-        }
-        return failure
+        for writer in writers { writer.close() }
+        let failed = writers.filter { $0.failure != nil }
+        return failed.isEmpty ? nil : Self.failureMessage(failed)
+    }
+
+    private static func failureMessage(_ writers: [MP3Writer]) -> String {
+        writers.map { "The recording of \($0.name) is incomplete. \($0.failure ?? "")" }.joined(separator: "\n")
     }
 }

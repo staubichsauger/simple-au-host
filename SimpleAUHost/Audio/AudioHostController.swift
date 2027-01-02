@@ -365,7 +365,8 @@ final class AudioHostingPriorityController {
         guard activityToken == nil else { return }
 
         var options: ProcessInfo.ActivityOptions = [
-            .userInitiatedAllowingIdleSystemSleep,
+            .userInitiated,
+            .idleSystemSleepDisabled,
             .suddenTerminationDisabled,
             .automaticTerminationDisabled
         ]
@@ -380,9 +381,6 @@ final class AudioHostingPriorityController {
     }
 }
 
-/// Owns heap-allocated pthread primitives so they always operate on stable
-/// addresses. Passing class stored properties inout (`&mutex`) to C is not
-/// guaranteed to pin the property's address and is unsupported for
 /// Realtime-safe wakeup latch backed by a Mach semaphore and a 3-state atomic
 /// state machine (`0 = idle`, `1 = signaled`, `2 = waiting`).
 ///
@@ -415,6 +413,9 @@ final class AudioWorkerWakeup: @unchecked Sendable {
             semaphore_destroy(mach_task_self_, semaphore)
         }
     }
+
+    /// True while a thread is parked in `wait()` and nothing has woken it.
+    var isWaiting: Bool { state.load() == Self.stateWaiting }
 
     func signal() {
         let previous = state.exchange(Self.stateSignaled)
@@ -574,11 +575,15 @@ final class RenderTelemetry: @unchecked Sendable {
         peakRenderDurationNanoseconds.load() / 1_000
     }
 
-    func averageDurationMicros() -> UInt64 {
+    func averageDurationMicros() -> UInt64 { (averageDurationNanoseconds() ?? 0) / 1_000 }
+
+    func averageDurationNanoseconds() -> UInt64? {
         let passes = renderPassCount.load()
-        guard passes > 0 else { return 0 }
-        return (totalRenderDurationNanoseconds.load() / passes) / 1_000
+        guard passes > 0 else { return nil }
+        return totalRenderDurationNanoseconds.load() / passes
     }
+
+    func peakDurationNanoseconds() -> UInt64 { peakRenderDurationNanoseconds.load() }
 
     func steadyStateAverageDurationNanos(
         minimumPasses: UInt64 = RenderTelemetry.defaultMinimumSteadyStatePasses
@@ -667,14 +672,26 @@ final class FloatRingBuffer: @unchecked Sendable {
 final class AudioHardwareChangeObserver: @unchecked Sendable {
     private let queue = DispatchQueue(label: "SimpleAUHost.AudioHardwareChangeObserver")
     private let stateLock = NSLock()
-    private var registrations: [(AudioDeviceID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private struct Registration {
+        let deviceID: AudioDeviceID
+        var address: AudioObjectPropertyAddress
+        let queue: DispatchQueue?
+        let block: AudioObjectPropertyListenerBlock
+
+        mutating func add() -> Bool { AudioObjectAddPropertyListenerBlock(deviceID, &address, queue, block) == noErr }
+        mutating func remove() { AudioObjectRemovePropertyListenerBlock(deviceID, &address, queue, block) }
+    }
+
+    private var registrations: [Registration] = []
     private var generation: UInt64 = 0
 
+    /// `onOverload` runs on the audio thread.
     func startMonitoring(
         deviceIDs: [AudioDeviceID],
         expectedBufferSize: Int? = nil,
         expectedSampleRate: Double? = nil,
-        onChange: @escaping @Sendable (String) -> Void
+        onOverload: @escaping @Sendable () -> Void,
+        onConfigurationChange: @escaping @Sendable () -> Void
     ) {
         stop()
 
@@ -701,10 +718,21 @@ final class AudioHardwareChangeObserver: @unchecked Sendable {
             )
         ]
 
-        var newRegistrations: [(AudioDeviceID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+        var newRegistrations: [Registration] = []
         for deviceID in Set(deviceIDs) {
+            // Core Audio calls this one from its IO thread and waits for it, so no queue and no lock.
+            var overload = Registration(
+                deviceID: deviceID,
+                address: AudioObjectPropertyAddress(
+                    mSelector: kAudioDeviceProcessorOverload,
+                    mScope: kAudioObjectPropertyScopeGlobal,
+                    mElement: kAudioObjectPropertyElementMain
+                ),
+                queue: nil,
+                block: { _, _ in onOverload() }
+            )
+            if overload.add() { newRegistrations.append(overload) }
             for address in addresses {
-                var propertyAddress = address
                 let selector = address.mSelector
                 let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
                     guard let self, self.currentGeneration() == activeGeneration else { return }
@@ -716,12 +744,10 @@ final class AudioHardwareChangeObserver: @unchecked Sendable {
                     ) {
                         return
                     }
-                    onChange("Audio stopped because the device configuration changed. Restart the engine to re-open the devices.")
+                    onConfigurationChange()
                 }
-                let status = AudioObjectAddPropertyListenerBlock(deviceID, &propertyAddress, queue, block)
-                if status == noErr {
-                    newRegistrations.append((deviceID, address, block))
-                }
+                var registration = Registration(deviceID: deviceID, address: address, queue: queue, block: block)
+                if registration.add() { newRegistrations.append(registration) }
             }
         }
 
@@ -731,10 +757,7 @@ final class AudioHardwareChangeObserver: @unchecked Sendable {
             stateLock.unlock()
         } else {
             stateLock.unlock()
-            for (deviceID, address, block) in newRegistrations {
-                var propertyAddress = address
-                AudioObjectRemovePropertyListenerBlock(deviceID, &propertyAddress, queue, block)
-            }
+            for var registration in newRegistrations { registration.remove() }
         }
     }
 
@@ -745,10 +768,7 @@ final class AudioHardwareChangeObserver: @unchecked Sendable {
         registrations.removeAll()
         stateLock.unlock()
 
-        for (deviceID, address, block) in existing {
-            var propertyAddress = address
-            AudioObjectRemovePropertyListenerBlock(deviceID, &propertyAddress, queue, block)
-        }
+        for var registration in existing { registration.remove() }
     }
 
     private func currentGeneration() -> UInt64 {
@@ -803,6 +823,26 @@ final class AudioHardwareChangeObserver: @unchecked Sendable {
 
     deinit {
         stop()
+    }
+}
+
+/// Reports devices being connected or disconnected.
+final class AudioDeviceListObserver: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "SimpleAUHost.AudioDeviceListObserver")
+    private let block: AudioObjectPropertyListenerBlock
+    private var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDevices,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+
+    init(onChange: @escaping @Sendable () -> Void) {
+        block = { _, _ in onChange() }
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, block)
+    }
+
+    deinit {
+        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, block)
     }
 }
 

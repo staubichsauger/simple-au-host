@@ -68,6 +68,7 @@ extension MultiTrackViewModel {
             throw AudioHostError("The selected track could not be found.")
         }
 
+        guard !isSetupLocked else { throw AudioHostError("Stop the engine before loading a chain preset.") }
         guard tracks[trackIndex].layout == preset.layout else {
             throw AudioHostError(
                 "\(tracks[trackIndex].name) is \(tracks[trackIndex].layout.title.lowercased()), " +
@@ -137,6 +138,7 @@ extension MultiTrackViewModel {
             throw AudioHostError("The selected track could not be found.")
         }
 
+        guard engineStart == nil else { throw AudioHostError("Wait until the engine has started, then load the preset again.") }
         let pluginIndices = tracks[trackIndex].plugins.indices.filter { index in
             tracks[trackIndex].plugins[index].pluginID != nil
         }
@@ -160,6 +162,7 @@ extension MultiTrackViewModel {
                 for: tracks[trackIndex].id,
                 statesByInsertID: stateMap
             )
+            refreshTrackPluginLatencyFrames()
 
             for (position, pluginIndex) in pluginIndices.enumerated() {
                 let insertID = tracks[trackIndex].plugins[pluginIndex].id
@@ -184,7 +187,7 @@ extension MultiTrackViewModel {
     }
 
     func canPasteTrackProcessing(to trackID: UUID) -> Bool {
-        copiedTrackProcessing != nil && !isRunning && tracks.contains(where: { $0.id == trackID })
+        copiedTrackProcessing != nil && !isSetupLocked && tracks.contains(where: { $0.id == trackID })
     }
 
     func copyTrackProcessing(from trackID: UUID) {
@@ -205,7 +208,7 @@ extension MultiTrackViewModel {
     }
 
     func pasteTrackProcessing(to trackID: UUID) {
-        guard !isRunning else {
+        guard !isSetupLocked else {
             statusMessage = "Stop the engine before pasting track processing."
             return
         }

@@ -62,6 +62,15 @@ void SAHAtomicFloatStore(SAHAtomicFloat *slot, float value);
 float SAHAtomicFloatExchange(SAHAtomicFloat *slot, float value);
 void SAHAtomicFloatStoreMax(SAHAtomicFloat *slot, float candidate);
 
+// Tells the CPU that the caller is in a short spin wait.
+static inline void SAHSpinWaitHint(void) {
+#if defined(__aarch64__)
+    __asm__ __volatile__("yield");
+#elif defined(__x86_64__)
+    __asm__ __volatile__("pause");
+#endif
+}
+
 typedef struct SAHWorkgroupToken {
     os_workgroup_join_token_s token;
     bool joined;

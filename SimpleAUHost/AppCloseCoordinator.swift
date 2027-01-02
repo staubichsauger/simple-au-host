@@ -7,16 +7,20 @@ final class AppCloseCoordinator: NSObject, ObservableObject, NSWindowDelegate {
         let hasUnsavedChanges: () -> Bool
         let documentName: () -> String
         let save: () -> Bool
-        let finishRecordingIfNeeded: (@escaping @MainActor @Sendable () -> Void) -> Bool
+        let finishAudioIfNeeded: (@escaping @MainActor @Sendable () -> Void) -> Bool
+        let willTerminate: () -> Void
     }
 
     private weak var observedWindow: NSWindow?
     private var allowsNextWindowClose = false
-    private var isFinishingRecording = false
+    private var isFinishingAudio = false
     private var handler: Handler?
+    private var willTerminate: (() -> Void)?
 
     func updateHandler(_ handler: Handler?) {
         self.handler = handler
+        // The window may already be gone when the app terminates.
+        if let handler { willTerminate = handler.willTerminate }
     }
 
     func attach(to window: NSWindow) {
@@ -45,21 +49,30 @@ final class AppCloseCoordinator: NSObject, ObservableObject, NSWindowDelegate {
             return true
         }
 
-        guard !isFinishingRecording, confirmSessionChanges() else { return false }
-        isFinishingRecording = handler?.finishRecordingIfNeeded { [weak self] in
-            self?.isFinishingRecording = false
+        guard !isFinishingAudio, confirmSessionChanges() else { return false }
+        isFinishingAudio = handler?.finishAudioIfNeeded { [weak self] in
+            self?.isFinishingAudio = false
             self?.closeWindowAfterConfirmation()
         } ?? false
-        return !isFinishingRecording
+        return !isFinishingAudio
     }
 
     func confirmApplicationTermination() -> NSApplication.TerminateReply {
-        guard !isFinishingRecording, confirmSessionChanges() else { return .terminateCancel }
-        isFinishingRecording = handler?.finishRecordingIfNeeded { [weak self] in
-            self?.isFinishingRecording = false
+        guard !isFinishingAudio, confirmSessionChanges() else { return .terminateCancel }
+        isFinishingAudio = handler?.finishAudioIfNeeded { [weak self] in
+            self?.isFinishingAudio = false
             NSApp.reply(toApplicationShouldTerminate: true)
         } ?? false
-        return isFinishingRecording ? .terminateLater : .terminateNow
+        return isFinishingAudio ? .terminateLater : .terminateNow
+    }
+
+    func applicationWillTerminate() {
+        willTerminate?()
+        guard !AppEnvironment.isRunningTests else { return }
+        // Plugin libraries stay loaded after the engine has released their plugins. On exit, some tear
+        // down shared data that their own threads still use, and crash the app. Exit handlers run in
+        // reverse order, so this one ends the process before theirs.
+        atexit { _exit(EXIT_SUCCESS) }
     }
 
     private func confirmSessionChanges() -> Bool {
@@ -97,6 +110,10 @@ final class SimpleAUHostAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         closeCoordinator?.confirmApplicationTermination() ?? .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        closeCoordinator?.applicationWillTerminate()
     }
 }
 

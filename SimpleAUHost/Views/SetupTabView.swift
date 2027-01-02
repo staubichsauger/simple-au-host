@@ -115,19 +115,25 @@ struct SetupTabView: View {
                 }
 
                 StudioFormRow("Buffered") {
-                    FramesField(
-                        text: $viewModel.bufferedInternalBufferText,
-                        appliedValue: viewModel.latencyBufferSettings.bufferedFrames,
-                        apply: viewModel.applyBufferedInternalBufferSize
-                    )
+                    HStack(spacing: 8) {
+                        FramesField(
+                            text: $viewModel.bufferedInternalBufferText,
+                            appliedValue: viewModel.latencyBufferSettings.bufferedFrames,
+                            apply: viewModel.applyBufferedInternalBufferSize
+                        )
+                        addedDelay(.buffered)
+                    }
                 }
 
                 StudioFormRow("Broadcast/Post") {
-                    FramesField(
-                        text: $viewModel.broadcastInternalBufferText,
-                        appliedValue: viewModel.latencyBufferSettings.broadcastFrames,
-                        apply: viewModel.applyBroadcastInternalBufferSize
-                    )
+                    HStack(spacing: 8) {
+                        FramesField(
+                            text: $viewModel.broadcastInternalBufferText,
+                            appliedValue: viewModel.latencyBufferSettings.broadcastFrames,
+                            apply: viewModel.applyBroadcastInternalBufferSize
+                        )
+                        addedDelay(.broadcast)
+                    }
                 }
 
                 StudioFormRow("Broadcast preroll") {
@@ -147,14 +153,37 @@ struct SetupTabView: View {
                     .fixedSize()
                 }
 
+                StudioFormRow("Realtime tracks") {
+                    Toggle(
+                        "Render on several cores",
+                        isOn: Binding(
+                            get: { viewModel.usesParallelRealtime },
+                            set: { viewModel.setUsesParallelRealtime($0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                    .help("Renders separate Realtime tracks at the same time when one core gets tight. Delay stays the same.")
+                }
+
                 StudioFormRow("") {
-                    Text("Internal sizes must be multiples of the hardware buffer.")
+                    Text("""
+                    Buffered and Broadcast/Post add this latency on top of the interface round trip. Realtime adds none. \
+                    Sizes must be multiples of the hardware buffer.
+                    """)
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.mutedText)
                 }
             }
             .disabled(isLocked)
         }
+    }
+
+    private func addedDelay(_ latencyClass: TrackLatencyClass) -> some View {
+        Text("+" + viewModel.classDelayReadout(latencyClass))
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(StudioTheme.mutedText)
+            .help("Exact delay on top of the interface's own round trip, without plugin latency")
     }
 
     // MARK: Startup
@@ -200,6 +229,18 @@ struct SetupTabView: View {
                         )
                     )
                     .toggleStyle(.checkbox)
+                }
+
+                StudioFormRow("After a crash") {
+                    Toggle(
+                        "Relaunch and continue",
+                        isOn: Binding(
+                            get: { viewModel.relaunchesAfterCrash },
+                            set: { viewModel.setRelaunchesAfterCrash($0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    .help("Opens the show again with its unsaved changes and restarts the engine if it was running")
                 }
             }
             .font(.system(size: 12))

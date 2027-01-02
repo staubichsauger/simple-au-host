@@ -266,9 +266,8 @@ extension MultiTrackViewModel {
         guard let index = tracks.firstIndex(where: { $0.id == trackID }) else { return }
         guard tracks[index].isMuted != isMuted else { return }
         tracks[index].isMuted = isMuted
-        if isRunning {
-            controller.setTrackMuted(isMuted, for: trackID)
-        }
+        engineStart?.setMuted(isMuted, for: trackID)
+        if isSetupLocked { controller.setTrackMuted(isMuted, for: trackID) }
     }
 
     func toggleTrackMute(for trackID: UUID) {

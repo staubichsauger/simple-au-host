@@ -391,3 +391,55 @@ private func hashCanonicalPropertyList(
 
     return false
 }
+
+/// Some plugins split their work over threads of their own but leave these at the default priority.
+/// The audio thread then waits for threads that compete with every other app, and audio comes late.
+/// This lifts such threads above normal apps, still below all audio threads. Their priority is fixed,
+/// because macOS lowers it again for busy threads otherwise, and then single blocks are still late.
+///
+/// Only threads at exactly the default priority change. The kernel ignores this for threads that
+/// belong to GCD. Plugins may start threads at any time, so the engine monitor repeats it.
+func raisePluginHelperThreads() {
+    var list: thread_act_array_t?
+    var count = mach_msg_type_number_t()
+    guard task_threads(mach_task_self_, &list, &count) == KERN_SUCCESS, let list else { return }
+    defer {
+        vm_deallocate(mach_task_self_, vm_address_t(bitPattern: list), vm_size_t(Int(count) * MemoryLayout<thread_t>.stride))
+    }
+    for index in 0..<Int(count) {
+        let thread = list[index]
+        defer { mach_port_deallocate(mach_task_self_, thread) }
+        guard threadPriority(thread) == defaultThreadPriority else { continue }
+        var fixed = thread_extended_policy_data_t(timeshare: 0)
+        withUnsafeMutablePointer(to: &fixed) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: 1) {
+                _ = thread_policy_set(thread, thread_policy_flavor_t(THREAD_EXTENDED_POLICY), $0, 1)
+            }
+        }
+        var raised = thread_precedence_policy_data_t(importance: pluginHelperPriority - defaultThreadPriority)
+        withUnsafeMutablePointer(to: &raised) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: 1) {
+                _ = thread_policy_set(thread, thread_policy_flavor_t(THREAD_PRECEDENCE_POLICY), $0, 1)
+            }
+        }
+    }
+}
+
+private let defaultThreadPriority: Int32 = 31
+/// The highest one that is not reserved for the system and audio.
+let pluginHelperPriority: Int32 = 63
+
+/// The assigned priority, nil if the thread has ended.
+func threadPriority(_ thread: thread_t) -> Int32? { threadInfo(thread)?.pth_priority }
+
+func threadInfo(_ thread: thread_t) -> thread_extended_info_data_t? {
+    var info = thread_extended_info_data_t()
+    let size = MemoryLayout<thread_extended_info_data_t>.size / MemoryLayout<integer_t>.size
+    var count = mach_msg_type_number_t(size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: size) {
+            thread_info(thread, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count)
+        }
+    }
+    return result == KERN_SUCCESS ? info : nil
+}

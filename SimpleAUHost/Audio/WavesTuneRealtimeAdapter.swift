@@ -197,6 +197,7 @@ extension MultiTrackAudioHostController.TrackRuntime {
         var resolvedPreset: TuneStrengthPreset?
 
         for control in plugins where WavesTuneRealtimeParameterMap.matches(control.pluginInfo) {
+            try requireResponsive()
             let parameterIDs = try wavesTuneStrengthParameterIDs(for: control)
             let values = (
                 speed: try control.displayedParameterValue(for: parameterIDs.speed),
@@ -224,6 +225,7 @@ extension MultiTrackAudioHostController.TrackRuntime {
         var firstError: Error?
 
         for control in plugins where WavesTuneRealtimeParameterMap.matches(control.pluginInfo) {
+            try requireResponsive()
             do {
                 try body(control)
                 affectedControls += 1

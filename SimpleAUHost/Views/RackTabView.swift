@@ -118,7 +118,7 @@ struct RackTabView: View {
             .frame(maxHeight: .infinity)
         }
         .buttonStyle(AddTrackColumnButtonStyle())
-        .disabled(viewModel.isRunning)
+        .disabled(viewModel.isSetupLocked)
         .keyboardShortcut("t", modifiers: .command)
         .help("Add Track (⌘T)")
     }
@@ -229,7 +229,7 @@ struct RackTabView: View {
                         addInsert(to: track.id)
                     }
                     .buttonStyle(StudioSecondaryButtonStyle())
-                    .disabled(viewModel.isRunning)
+                    .disabled(viewModel.isSetupLocked)
                 }
             }
         } else if selectedPlugin?.pluginID == nil {
@@ -244,18 +244,18 @@ struct RackTabView: View {
                         )
                     }
                     .buttonStyle(StudioSecondaryButtonStyle())
-                    .disabled(viewModel.isRunning)
+                    .disabled(viewModel.isSetupLocked)
                 }
             }
         } else if !viewModel.isRunning {
             StudioEmptyState(systemImage: "power", message: "Editors open while the engine runs") {
                 Button {
-                    viewModel.toggleStartStop()
+                    viewModel.startEngine()
                 } label: {
                     Label("Start", systemImage: "play.fill")
                 }
                 .buttonStyle(StudioSecondaryButtonStyle())
-                .disabled(viewModel.isBusy)
+                .disabled(viewModel.isBusy || viewModel.isRecovering)
             }
         } else if let session = viewModel.embeddedPluginEditorSession {
             EmbeddedPluginEditorContainer(viewController: session.viewController)
@@ -363,7 +363,7 @@ struct RackTabView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(value.isEnabled ? StudioTheme.strongText : StudioTheme.mutedText)
-                .disabled(viewModel.isRunning)
+                .disabled(viewModel.isSetupLocked)
 
             Button {
                 track.wrappedValue.isEnabled.toggle()
@@ -372,7 +372,7 @@ struct RackTabView: View {
             }
             .buttonStyle(StudioIconButtonStyle(size: 22, tint: StudioTheme.mutedText, isActive: value.isEnabled))
             .help(value.isEnabled ? "Disable Track" : "Enable Track")
-            .disabled(viewModel.isRunning)
+            .disabled(viewModel.isSetupLocked)
 
             Menu {
                 trackActionsMenu(value)
@@ -423,7 +423,7 @@ struct RackTabView: View {
         } label: {
             Label("Load Chain Preset…", systemImage: "folder")
         }
-        .disabled(viewModel.isRunning)
+        .disabled(viewModel.isSetupLocked)
 
         Divider()
 
@@ -452,7 +452,7 @@ struct RackTabView: View {
         } label: {
             Label("Remove Track", systemImage: "trash")
         }
-        .disabled(viewModel.isRunning)
+        .disabled(viewModel.isSetupLocked)
     }
 
     // MARK: Routing rows
@@ -469,7 +469,7 @@ struct RackTabView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .controlSize(.small)
-        .disabled(viewModel.isRunning)
+        .disabled(viewModel.isSetupLocked)
         .padding(.bottom, 4)
         .onChange(of: track.wrappedValue.layout) { _, _ in
             viewModel.sanitizeTrack(id: value.id)
@@ -487,7 +487,7 @@ struct RackTabView: View {
                 title: { channelLabel(startChannel: $0, layout: value.layout) },
                 tint: isInvalid ? StudioTheme.warning : StudioTheme.strongText
             )
-            .disabled(viewModel.isRunning || channels.isEmpty)
+            .disabled(viewModel.isSetupLocked || channels.isEmpty)
         }
     }
 
@@ -514,7 +514,7 @@ struct RackTabView: View {
                 title: { $0 == 0 ? "—" : channelLabel(startChannel: $0, layout: value.layout) },
                 tint: isInvalid ? StudioTheme.warning : StudioTheme.strongText
             )
-            .disabled(viewModel.isRunning || channels.isEmpty)
+            .disabled(viewModel.isSetupLocked || channels.isEmpty)
         }
     }
 
@@ -526,7 +526,7 @@ struct RackTabView: View {
                     selection: track.latencyClass,
                     title: { $0.title }
                 )
-                .disabled(viewModel.isRunning)
+                .disabled(viewModel.isSetupLocked)
             }
         } trailing: {
             Text(viewModel.latencyReadout(for: track.wrappedValue))
@@ -590,7 +590,7 @@ struct RackTabView: View {
                     title: pluginSelectionTitle(for: plugin.wrappedValue.pluginID, emptyTitle: "Empty"),
                     isLoaded: plugin.wrappedValue.pluginID != nil,
                     isSelected: selectedRackTrackID == value.id && selectedRackPluginID == plugin.wrappedValue.id,
-                    isLocked: viewModel.isRunning,
+                    isLocked: viewModel.isSetupLocked,
                     canMoveUp: index > 0,
                     canMoveDown: index < value.plugins.count - 1,
                     canOpenEditor: viewModel.canOpenPluginEditor(for: plugin.wrappedValue),
@@ -639,7 +639,7 @@ struct RackTabView: View {
                 .frame(height: 24)
             }
             .buttonStyle(StudioRowButtonStyle())
-            .disabled(viewModel.isRunning)
+            .disabled(viewModel.isSetupLocked)
             .help("Add Insert")
         }
     }
@@ -744,7 +744,8 @@ private extension RackTabView {
     }
 
     private func updatePluginID(trackID: UUID, insertID: UUID, newValue: String?) {
-        guard let trackIndex = viewModel.tracks.firstIndex(where: { $0.id == trackID }),
+        guard !viewModel.isSetupLocked,
+              let trackIndex = viewModel.tracks.firstIndex(where: { $0.id == trackID }),
               let pluginIndex = viewModel.tracks[trackIndex].plugins.firstIndex(where: { $0.id == insertID }) else {
             return
         }

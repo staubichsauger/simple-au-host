@@ -297,6 +297,7 @@ extension MultiTrackAudioHostController.TrackRuntime {
         var resolvedPreset: TuneStrengthPreset?
 
         for control in plugins where SimpleLiveTuneParameterMap.matches(control.pluginInfo) {
+            try requireResponsive()
             let values = try SimpleLiveTuneParameterMap.strengthValues(for: control)
             let preset = TuneStrengthPreset.matchingSimpleLiveTuneValues(
                 retuneSpeed: values.retuneSpeed,
@@ -319,6 +320,7 @@ extension MultiTrackAudioHostController.TrackRuntime {
         var affectedControls = 0
 
         for control in plugins where SimpleLiveTuneParameterMap.matches(control.pluginInfo) {
+            try requireResponsive()
             try body(control)
             affectedControls += 1
         }

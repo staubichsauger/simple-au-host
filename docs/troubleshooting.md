@@ -27,6 +27,7 @@ When startup fails, SimpleAUHost lists every problem at once. Double-check:
 - Every enabled track's **input and output channels** exist on the selected interface.
 - No two enabled tracks share the **same output channel**.
 - **Buffered** and **Broadcast/Post** internal buffer sizes are whole multiples of the hardware buffer.
+- The interface accepts the chosen hardware buffer size. Another app that uses the interface, or the interface's own control panel, may hold it at a different size.
 - All loaded **Audio Units** are installed and support the track's mono/stereo layout.
 
 ### "Audio Device Unavailable" when loading a show
@@ -146,17 +147,23 @@ SimpleAUHost stores your ChurchTools login token in **macOS Keychain** so it sta
 
 ### Audio clicks, pops, or dropouts
 1. Open **Show > Diagnostics**, switch **Live** on, and click **Reset Counters**.
-2. Run a realistic test and watch **Dropouts**, **Dropped frames**, **Workers**, and **Realtime** render times.
+2. Run a realistic test and watch **Dropouts** and the **buffer recommendation**. It names the class that was late and a buffer size that would have been enough. Past events are listed under **Show > Events**.
 3. Adjust **one thing at a time**:
    - Increase the **hardware buffer size** in **Setup**.
    - Move non-monitoring tracks (like livestream or recording paths) from **Realtime** to **Buffered** or **Broadcast/Post**.
-   - Increase the **Buffered** or **Broadcast/Post** internal buffer size.
-   - Raise **Broadcast preroll** (`2×` or `3×`).
+   - Set the recommended **Buffered** or **Broadcast/Post** buffer size.
+   - Raise **Broadcast preroll** (`2×` or `3×`). Like a larger buffer, this adds latency to **Broadcast/Post** tracks.
    - Bypass heavy or look-ahead plugins to find the culprit.
    - Close other CPU-heavy apps.
 
 > [!WARNING]
 > Don't move live vocal monitoring tracks into **Buffered** or **Broadcast/Post** just to hide CPU overload—those modes intentionally add latency.
+
+### More dropouts on Buffered or Broadcast/Post after an update
+Older versions could hide late plugins by silently adding delay, up to about 90 ms. The delay is now exactly what **Setup** shows, so a buffer that is too small becomes audible. Set the size recommended in **Show > Diagnostics**. Then check any audio/video offset in your streaming software, because the delay of these tracks may have changed.
+
+### The engine shows "Waiting for…" or "Cannot restart yet"
+The show's interface is missing or refuses to start. Reconnect it, or click **Stop** and choose another interface in **Setup**. SimpleAUHost keeps trying until then.
 
 ---
 

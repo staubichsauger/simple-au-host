@@ -29,6 +29,25 @@ struct RecordingTransport: View {
                     .accessibilityLabel("Auto record: \(status.message)")
             }
             switch viewModel.recordingPhase {
+            case .idle where viewModel.resumesRecording, .finishing where viewModel.resumesRecording:
+                Button { viewModel.stopRecordingByOperator() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        Text("REC waiting…")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .background(
+                        RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
+                            .fill(StudioTheme.warning.opacity(0.18))
+                    )
+                    .foregroundStyle(StudioTheme.warning)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Recording will resume in a new take once audio returns. Click to stop recording instead.")
             case .idle:
                 Button {
                     do { try viewModel.startRecording() } catch { viewModel.recordingError = error.localizedDescription }

@@ -93,20 +93,6 @@ struct MultiTrackLatencyBufferSettings: Codable, Hashable {
             forKey: .broadcastPrerollMultiplier
         ) ?? DefaultBufferSizes.broadcastPrerollMultiplier
     }
-
-    func internalFrames(
-        for latencyClass: TrackLatencyClass,
-        hardwareBufferSize: Int
-    ) -> Int {
-        switch latencyClass {
-        case .realtime:
-            hardwareBufferSize
-        case .buffered:
-            max(hardwareBufferSize, bufferedFrames)
-        case .broadcast:
-            max(hardwareBufferSize, broadcastFrames)
-        }
-    }
 }
 
 enum TrackLatencyClass: String, CaseIterable, Codable, Identifiable {
@@ -127,11 +113,11 @@ enum TrackLatencyClass: String, CaseIterable, Codable, Identifiable {
     var description: String {
         switch self {
         case .realtime:
-            "Lowest added latency. Runs directly on the hardware callback cadence."
+            "No added latency. Runs directly on the hardware callback cadence."
         case .buffered:
-            "Uses larger internal processing blocks with extra latency for heavier inserts."
+            "Adds its buffer as latency, all of it time to render. For heavy or uneven inserts."
         case .broadcast:
-            "Largest internal processing blocks for non-critical post or broadcast paths."
+            "Adds its buffer × preroll as latency. Large blocks save CPU on post or broadcast paths."
         }
     }
 }

@@ -25,7 +25,8 @@ extension MultiTrackViewModel {
         }
 
         do {
-            try await loadSessionAsync(from: startupURL)
+            // Nobody may be there to notice another buffer size, and it would change every delay.
+            try await loadSessionAsync(from: startupURL, keepsBufferSize: startsEngineOnLaunch)
             if startupSavedSessionSelection == .specific && opensStartupSpecificSessionAsTemplate {
                 openCurrentSessionAsTemplate()
             }
@@ -37,34 +38,23 @@ extension MultiTrackViewModel {
     }
 
     func retrySessionDeviceResolution() {
-        guard let retryContext = sessionReloadRetryContext else { return }
-
         sessionDeviceResolutionAlert = nil
         Task { [weak self] in
-            guard let self else { return }
-            // Rescan devices first so the session's saved device UID can resolve.
-            await self.loadAsync()
-            do {
-                try await self.loadSessionAsync(from: retryContext.sessionURL)
-                if retryContext.reopensAsTemplate {
-                    self.openCurrentSessionAsTemplate()
-                }
-                self.startEngine()
-            } catch is CancellationError {
-                return
-            } catch {
-                self.statusMessage = "Failed to reload \(self.sessionDisplayName(for: retryContext.sessionURL)): \(error.localizedDescription)"
-            }
+            await self?.refreshDevices()
+            self?.startEngine()
         }
     }
 
     func createNewSession() {
-        guard !isRunning else { return }
+        guard !isSetupLocked else { return }
         cancelChurchToolsRefresh()
         churchToolsLastSyncedAt = nil
         sessionLoadAttemptToken &+= 1
         sessionLoadGeneration &+= 1
+        cancelRecovery()
+        cancelRecordingResume()
         isApplyingSessionState = true
+        preferredDevice = nil
         selectedAudioDeviceID = inputDevices.first?.id
         selectedBufferSize = DefaultBufferSizes.preferredHardwareBufferSize(from: availableBufferSizes) ?? DefaultBufferSizes.hardwareFrames
         customBufferSizeText = String(selectedBufferSize)
@@ -78,7 +68,6 @@ extension MultiTrackViewModel {
         tuneState = MultiTrackTuneState()
         currentSessionURL = nil
         isCurrentSessionStartupTemplate = false
-        sessionReloadRetryContext = nil
         sessionDeviceResolutionAlert = nil
         startFailureAlert = nil
         currentSessionName = "Untitled Show"
@@ -87,6 +76,7 @@ extension MultiTrackViewModel {
         isApplyingSessionState = false
         sessionEditRevision &+= 1
         hasUnsavedChanges = false
+        scheduleRecoverySnapshot()
     }
 
     func sessionDocumentForExport() -> MultiTrackSessionDocument {
@@ -120,11 +110,11 @@ extension MultiTrackViewModel {
         applySavedPluginStates(from: sessionFile.tracks)
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
-        sessionReloadRetryContext = SessionReloadRetryContext(sessionURL: url, reopensAsTemplate: false)
         sessionDeviceResolutionAlert = nil
         currentSessionName = sessionDisplayName(for: url)
         recordLastSavedSessionURL(url)
         hasUnsavedChanges = false
+        scheduleRecoverySnapshot()
         try? refreshManagedSessions()
         statusMessage = "Saved \(currentSessionName)."
     }
@@ -158,13 +148,13 @@ extension MultiTrackViewModel {
         applySavedPluginStates(from: sessionFile.tracks)
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
-        sessionReloadRetryContext = SessionReloadRetryContext(sessionURL: url, reopensAsTemplate: false)
         sessionDeviceResolutionAlert = nil
         currentSessionName = sessionDisplayName(for: url)
         recordLastSavedSessionURL(url)
         if sessionEditRevision == savedEditRevision {
             hasUnsavedChanges = false
         }
+        scheduleRecoverySnapshot()
         if let refreshed = try? await Task.detached(priority: .userInitiated, operation: {
             try SAHManagedSessionStore.managedSessions()
         }).value {
@@ -176,13 +166,12 @@ extension MultiTrackViewModel {
     func rememberExportedSessionURL(_ url: URL) {
         currentSessionURL = url
         isCurrentSessionStartupTemplate = false
-        sessionReloadRetryContext = SessionReloadRetryContext(sessionURL: url, reopensAsTemplate: false)
         currentSessionName = sessionDisplayName(for: url)
         recordLastSavedSessionURL(url)
         statusMessage = "Saved \(currentSessionName)."
     }
 
-    func loadSessionAsync(from url: URL) async throws {
+    func loadSessionAsync(from url: URL, keepsBufferSize: Bool = false) async throws {
         sessionLoadAttemptToken &+= 1
         let attemptToken = sessionLoadAttemptToken
         let decodedResult: Result<(MultiTrackSessionFile, [ManagedSessionFile]), Error> = await Task.detached(priority: .userInitiated) {
@@ -211,7 +200,7 @@ extension MultiTrackViewModel {
         churchToolsLastSyncedAt = session.tuneState?.churchToolsEvent?.lastSyncedAt
         sessionLoadGeneration &+= 1
         sessionDeviceResolutionAlert = nil
-        applySession(session, sourceURL: url)
+        applySession(session, sourceURL: url, keepsBufferSize: keepsBufferSize)
         recordLastSavedSessionURL(url)
         managedSessions = sessions
     }
@@ -257,9 +246,12 @@ extension MultiTrackViewModel {
         try SAHManagedSessionStore.sessionsDirectoryURL()
     }
 
-    func applySession(_ session: MultiTrackSessionFile, sourceURL: URL?) {
+    /// `keepsBufferSize`: even if the interface does not offer it right now. The show then waits for it.
+    func applySession(_ session: MultiTrackSessionFile, sourceURL: URL?, keepsBufferSize: Bool = false) {
+        cancelRecovery()
+        cancelRecordingResume()
         isApplyingSessionState = true
-        sessionReloadRetryContext = sourceURL.map { SessionReloadRetryContext(sessionURL: $0, reopensAsTemplate: false) }
+        preferredDevice = (session.inputDeviceUID ?? session.outputDeviceUID).map { PreferredAudioDevice(uid: $0, name: nil) }
         selectedInputDeviceID = resolvedSessionDeviceID(
             preferredUID: session.inputDeviceUID,
             availableDevices: inputDevices
@@ -288,16 +280,17 @@ extension MultiTrackViewModel {
         tuneState = session.tuneState ?? MultiTrackTuneState()
         tuneState.normalize()
 
-        sanitizeTracks(clampTrackRouting: false)
+        sanitizeTracks(clampTrackRouting: false, keepsBufferSize: keepsBufferSize)
         updateSessionWarnings()
 
         isApplyingSessionState = false
         sessionEditRevision &+= 1
         hasUnsavedChanges = false
+        scheduleRecoverySnapshot()
         statusMessage = "Loaded \(currentSessionName)."
     }
 
-    func sanitizeTracks(clampTrackRouting: Bool = true) {
+    func sanitizeTracks(clampTrackRouting: Bool = true, keepsBufferSize: Bool = false) {
         if clampTrackRouting {
             for index in tracks.indices {
                 tracks[index] = sanitizedTrack(tracks[index])
@@ -306,7 +299,9 @@ extension MultiTrackViewModel {
         if tracks.isEmpty {
             tracks = [MultiTrackTrackConfiguration(name: "Track 1", layout: .mono)]
         }
-        if let preferredBufferSize = DefaultBufferSizes.preferredHardwareBufferSize(from: availableBufferSizes), !isSelectedBufferSizeValid {
+        // Only somebody at the computer may change a show. Otherwise it waits for its interface.
+        if !keepsBufferSize, !isRunning, !isRecovering, !isSelectedBufferSizeValid,
+           let preferredBufferSize = DefaultBufferSizes.preferredHardwareBufferSize(from: availableBufferSizes) {
             selectedBufferSize = preferredBufferSize
         }
         customBufferSizeText = String(selectedBufferSize)
@@ -378,14 +373,15 @@ extension MultiTrackViewModel {
         broadcastPrerollMultiplier = latencyBufferSettings.broadcastPrerollMultiplier
     }
 
-    func makeSessionFile() -> MultiTrackSessionFile {
+    /// Reading live plugin states can make a plugin hold up its audio, so automatic snapshots leave it out.
+    func makeSessionFile(includesLivePluginStates: Bool = true) -> MultiTrackSessionFile {
         // Snapshot live plugin states into a local copy without mutating `tracks`
         // so a failed write cannot mask unsaved live plugin edits.
-        let snapshotTracks = tracksWithLivePluginStates()
+        let snapshotTracks = includesLivePluginStates ? tracksWithLivePluginStates() : tracks
         return MultiTrackSessionFile(
             name: currentSessionURL.map(sessionDisplayName(for:)) ?? currentSessionName,
-            inputDeviceUID: selectedInputDevice?.uid,
-            outputDeviceUID: selectedOutputDevice?.uid,
+            inputDeviceUID: selectedInputDevice?.uid ?? preferredDevice?.uid,
+            outputDeviceUID: selectedOutputDevice?.uid ?? preferredDevice?.uid,
             bufferSize: selectedBufferSize,
             latencyBufferSettings: latencyBufferSettings,
             tracks: snapshotTracks,
@@ -445,9 +441,9 @@ extension MultiTrackViewModel {
         return updatedTracks
     }
 
-    func captureLivePluginStates(marksSessionDirty: Bool = true) {
+    func captureLivePluginStates(of trackID: UUID? = nil, marksSessionDirty: Bool = true) {
         guard isRunning else { return }
-        let pluginStates = controller.pluginStateSnapshot()
+        let pluginStates = controller.pluginStateSnapshot(of: trackID)
         guard !pluginStates.isEmpty else { return }
         var updatedTracks = tracks
         var didChange = false
@@ -468,6 +464,8 @@ extension MultiTrackViewModel {
             }
         }
         guard didChange else { return }
+        // Other settings may need another look-ahead.
+        refreshTrackPluginLatencyFrames()
         let previousApplyingState = isApplyingSessionState
         isApplyingSessionState = true
         tracks = updatedTracks
@@ -476,6 +474,7 @@ extension MultiTrackViewModel {
             sessionEditRevision &+= 1
             hasUnsavedChanges = true
         }
+        scheduleRecoverySnapshot()
     }
 
     func updateSessionNameIfNeeded() {
@@ -484,26 +483,21 @@ extension MultiTrackViewModel {
         }
     }
 
-    private func openCurrentSessionAsTemplate() {
+    func openCurrentSessionAsTemplate() {
         currentSessionURL = nil
         isCurrentSessionStartupTemplate = true
-        if let retryContext = sessionReloadRetryContext {
-            sessionReloadRetryContext = SessionReloadRetryContext(
-                sessionURL: retryContext.sessionURL,
-                reopensAsTemplate: true
-            )
-        }
         hasUnsavedChanges = false
+        scheduleRecoverySnapshot()
         statusMessage = "Loaded \(currentSessionName) as a startup template."
     }
 
     func presentSessionDeviceResolutionAlertIfNeeded() -> Bool {
-        guard sessionReloadRetryContext != nil,
+        guard preferredDevice != nil,
               selectedInputDevice == nil || selectedOutputDevice == nil else {
             return false
         }
 
-        let message = "Saved audio device not found. Reconnect it and retry."
+        let message = "\(preferredDevice?.name ?? "The saved audio device") is not connected. Reconnect it and retry."
         sessionDeviceResolutionAlert = SessionDeviceResolutionAlert(message: message)
         statusMessage = message
         return true

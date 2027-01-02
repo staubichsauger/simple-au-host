@@ -52,8 +52,10 @@ extension MultiTrackViewModel {
 
     /// Stops on the operator's behalf, so auto record leaves the current service alone.
     func stopRecordingByOperator() {
+        let wasWaiting = resumesRecording
+        cancelRecordingResume()
         // A failed take is idle until its retry, which Companion can still cancel.
-        guard recordingPhase != .idle || autoRecordScheduler.retryAfter != nil else { return }
+        guard wasWaiting || recordingPhase != .idle || autoRecordScheduler.retryAfter != nil else { return }
         autoRecordScheduler.dismissCurrentServices(now: Date(), settings: autoRecordSettings)
         stopRecording()
     }

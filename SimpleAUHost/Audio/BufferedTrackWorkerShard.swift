@@ -2,27 +2,36 @@ import AudioToolbox
 import Foundation
 
 extension MultiTrackAudioHostController {
+    /// Renders a group of Buffered or Broadcast tracks on one thread.
+    ///
+    /// Block boundaries only depend on the input, so all workers of a class process the same blocks and
+    /// their tracks stay aligned no matter which worker finishes first. After the hardware skipped part
+    /// of a callback, one shorter block lines them up with the callbacks again.
     final class BufferedTrackWorkerShard: @unchecked Sendable {
         let id: Int
         let latencyClass: TrackLatencyClass
-        let processingFrames: Int
+        let plan: TrackLatencyPlan
+        let tracks: [TrackRuntime]
+        private var blockFrames: Int { plan.blockFrames }
 
-        private let tracks: [TrackRuntime]
+        private let input: AudioTimeline
+        /// Position up to which the hardware has played Realtime audio. Delayed tracks play
+        /// `plan.delayFrames` before it.
+        private let playedThrough: AtomicCounter
+        private let hardwareFrames: Int
+        private let warmupFrames: Int
+        private let now: @Sendable () -> UInt64
+        private let runtimeInvalidatedFlag: AtomicCounter
         private let inputChannelOffsets: [Int]
         private let channelIndexMap: [Int: Int]
-        private let recordDroppedFrames: @Sendable (UInt32) -> Void
-        private let signalStagedOutput: @Sendable () -> Void
-        private let runtimeInvalidatedFlag: AtomicCounter
 
-        private var inputRings: [FloatRingBuffer]
-        private var stagedInputs: [UnsafeMutablePointer<Float>]
         private let wakeup = AudioWorkerWakeup()
-        private let exitGroup = DispatchGroup()
-        private var workerThread: Thread?
+        /// The running thread's number. A replaced thread sees a newer one and exits.
+        private let generation = AtomicCounter()
+        private var exitGroup: DispatchGroup?
         private let shouldRunFlag = AtomicCounter()
-        private let waitingForOutputSpaceFlag = AtomicCounter()
 
-        private let peakInputRingOccupancyFrames = AtomicCounter()
+        private let peakNeededFrames = AtomicCounter()
         private let renderTelemetry = RenderTelemetry()
         private let peakUtilizationPercent = AtomicCounter()
         private let peakWakeupsPerSecond = AtomicCounter()
@@ -30,323 +39,193 @@ extension MultiTrackAudioHostController {
         init(
             id: Int,
             latencyClass: TrackLatencyClass,
+            plan: TrackLatencyPlan,
             tracks: [TrackRuntime],
-            recordDroppedFrames: @escaping @Sendable (UInt32) -> Void,
-            signalStagedOutput: @escaping @Sendable () -> Void,
+            input: AudioTimeline,
+            playedThrough: AtomicCounter,
+            hardwareFrames: Int,
+            warmupFrames: Int,
+            now: @escaping @Sendable () -> UInt64,
             runtimeInvalidatedFlag: AtomicCounter
-        ) throws {
+        ) {
             self.id = id
             self.latencyClass = latencyClass
+            self.plan = plan
             self.tracks = tracks
-            self.recordDroppedFrames = recordDroppedFrames
-            self.signalStagedOutput = signalStagedOutput
+            self.input = input
+            self.playedThrough = playedThrough
+            self.hardwareFrames = hardwareFrames
+            self.warmupFrames = warmupFrames
+            self.now = now
             self.runtimeInvalidatedFlag = runtimeInvalidatedFlag
-            self.processingFrames = tracks.first?.processingFrames ?? 0
-
-            let orderedInputChannels = Set(tracks.flatMap(\.inputChannelOffsets)).sorted()
-            self.inputChannelOffsets = orderedInputChannels
-            self.channelIndexMap = Dictionary(uniqueKeysWithValues: orderedInputChannels.enumerated().map { ($1, $0) })
-            self.inputRings = orderedInputChannels.map { _ in FloatRingBuffer() }
-            self.stagedInputs = []
-
-            try prepareBuffers()
+            inputChannelOffsets = Set(tracks.flatMap(\.inputChannelOffsets)).sorted()
+            channelIndexMap = Dictionary(uniqueKeysWithValues: inputChannelOffsets.enumerated().map { ($1, $0) })
         }
 
-        deinit {
-            stopWorker()
-            for pointer in stagedInputs {
-                pointer.deallocate()
-            }
-        }
+        /// True while the worker has rendered everything that was captured. Used by the test harness.
+        var isIdle: Bool { wakeup.isWaiting }
 
-        var trackCount: Int {
-            tracks.count
-        }
+        /// Longest time from a block being captured to all its tracks being rendered, in frames.
+        /// Anything above `plan.renderWindowFrames` was audible as a gap. Leaves out the warm-up.
+        func peakNeeded() -> Int { Int(peakNeededFrames.load()) }
+        func peakRenderDurationMicros() -> UInt64 { renderTelemetry.peakDurationMicros() }
+        func averageRenderDurationMicros() -> UInt64 { renderTelemetry.averageDurationMicros() }
+        func peakUtilization() -> UInt64 { peakUtilizationPercent.load() }
+        func peakWakeups() -> UInt64 { peakWakeupsPerSecond.load() }
 
-        var inputRingCapacityFrames: Int {
-            inputRings.reduce(0) { max($0, Int($1.capacity)) }
-        }
-
-        func peakInputRingOccupancy() -> UInt64 {
-            peakInputRingOccupancyFrames.load()
-        }
-
-        func peakRenderDurationMicros() -> UInt64 {
-            renderTelemetry.peakDurationMicros()
-        }
-
-        func averageRenderDurationMicros() -> UInt64 {
-            renderTelemetry.averageDurationMicros()
-        }
-
-        func peakUtilization() -> UInt64 {
-            peakUtilizationPercent.load()
-        }
-
-        func peakWakeups() -> UInt64 {
-            peakWakeupsPerSecond.load()
+        /// Share of real time the worker spends rendering.
+        func load(sampleRate: Double) -> Double {
+            guard let average = renderTelemetry.averageDurationNanoseconds(), blockFrames > 0 else { return 0 }
+            return Double(average) / 1_000_000_000 * sampleRate / Double(blockFrames)
         }
 
         func resetTelemetry() {
-            peakInputRingOccupancyFrames.reset()
+            peakNeededFrames.reset()
             renderTelemetry.reset()
             peakUtilizationPercent.reset()
             peakWakeupsPerSecond.reset()
         }
 
-        @discardableResult
-        func enqueueInput(from captureBufferList: UnsafeMutableAudioBufferListPointer, frameCount: UInt32) -> Bool {
-            guard processingFrames > 0, !inputRings.isEmpty else { return false }
-
-            // Verify all channels in the shard exist and compute a common writable
-            // frame count so channels never skew out of alignment near capacity.
-            var writableFrames = frameCount
-            for (ringIndex, channelOffset) in inputChannelOffsets.enumerated() {
-                guard channelOffset >= 0,
-                      channelOffset < captureBufferList.count,
-                      captureBufferList[channelOffset].mData != nil else {
-                    recordDroppedFrames(frameCount)
-                    return false
-                }
-                writableFrames = min(writableFrames, inputRings[ringIndex].availableWrite())
-            }
-
-            var minAvailableAfterWrite = UInt32.max
-            var maxAvailableAfterWrite: UInt32 = 0
-            if writableFrames > 0 {
-                for (ringIndex, channelOffset) in inputChannelOffsets.enumerated() {
-                    guard let source = captureBufferList[channelOffset].mData?.assumingMemoryBound(to: Float.self) else {
-                        continue
-                    }
-                    let result = inputRings[ringIndex].writeWithOccupancy(from: source, count: writableFrames)
-                    maxAvailableAfterWrite = max(maxAvailableAfterWrite, result.availableRead)
-                    minAvailableAfterWrite = min(minAvailableAfterWrite, result.availableRead)
-                }
-                peakInputRingOccupancyFrames.storeMax(UInt64(maxAvailableAfterWrite))
-            } else {
-                for ring in inputRings {
-                    minAvailableAfterWrite = min(minAvailableAfterWrite, ring.availableRead())
-                }
-            }
-
-            if writableFrames < frameCount {
-                recordDroppedFrames(frameCount - writableFrames)
-            }
-            return minAvailableAfterWrite >= UInt32(processingFrames)
+        /// Called by the input callback. Wakes the worker only when a block became complete.
+        func inputAdvanced(from previous: Int, to current: Int) {
+            if blockStart(at: current) != blockStart(at: previous) { wakeup.signal() }
         }
 
-        func signalWorkAvailable() {
-            wakeup.signal()
+        /// Start of the block that contains `position`.
+        private func blockStart(at position: Int) -> Int {
+            let offset = (position - input.gapEnd % hardwareFrames) % blockFrames
+            return position - (offset < 0 ? offset + blockFrames : offset)
         }
 
-        func signalOutputSpaceAvailableIfWaiting() {
-            if waitingForOutputSpaceFlag.load() != 0 {
-                wakeup.signal()
-            }
-        }
+        func wake() { wakeup.signal() }
+
+        // MARK: Lifecycle
 
         func startWorker() {
             shouldRunFlag.store(1)
-            waitingForOutputSpaceFlag.reset()
-            let exitGroup = self.exitGroup
-            exitGroup.enter()
-
-            let workerThread = Thread { [weak self] in
-                defer {
-                    exitGroup.leave()
-                }
-                self?.workerLoop()
-            }
-            workerThread.name = "SimpleAUHost.TrackShard.\(latencyClass.rawValue).\(id)"
-            workerThread.qualityOfService = .userInteractive
-            self.workerThread = workerThread
-            workerThread.start()
+            startThread()
         }
 
+        /// Starts a fresh thread for the remaining tracks after a plugin got stuck. The old thread
+        /// keeps its resources alive and exits if the plugin ever returns.
+        func replaceStuckWorker() {
+            guard shouldRunFlag.load() != 0 else { return }
+            startThread()
+            wakeup.signal()
+        }
+
+        private func startThread() {
+            generation.increment()
+            let current = generation.load()
+            let exitGroup = DispatchGroup()
+            exitGroup.enter()
+            self.exitGroup = exitGroup
+            let thread = Thread { [weak self] in
+                defer { exitGroup.leave() }
+                self?.workerLoop(generation: current)
+            }
+            thread.name = "SimpleAUHost.TrackShard.\(latencyClass.rawValue).\(id)"
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+
+        /// The wakeup latch guarantees that a worker about to wait still sees the signal, and the loop
+        /// checks the run flag after every wait, so shutdown cannot hang in `wait()`.
         func requestStop() {
             shouldRunFlag.store(0)
-
-            // `Thread.cancel()` only sets `isCancelled`; the wakeup signal below is
-            // what actually unblocks a worker parked in `wakeup.wait()`. The wakeup
-            // latch guarantees the signal is not lost even if it fires before the
-            // worker reaches `wait()`, and every wait in `workerLoop` loops back to
-            // the `shouldContinue()` check, so shutdown cannot hang in a wait point.
-            // Keep those invariants when changing the loop.
-            workerThread?.cancel()
             wakeup.signal()
         }
 
         @discardableResult
-        func joinStopped(deadline: DispatchTime = .now() + .seconds(5)) -> Bool {
-            var exitedCleanly = true
-            if workerThread != nil {
-                if exitGroup.wait(timeout: deadline) == .timedOut {
-                    NSLog("SimpleAUHost: worker shard \(id) did not exit before deadline; detaching stalled worker.")
-                    exitedCleanly = false
-                }
-            }
-            workerThread = nil
-            return exitedCleanly
+        func joinStopped(deadline: DispatchTime) -> Bool {
+            guard let exitGroup else { return true }
+            self.exitGroup = nil
+            guard exitGroup.wait(timeout: deadline) == .timedOut else { return true }
+            NSLog("SimpleAUHost: worker shard \(id) did not exit before deadline; detaching stalled worker.")
+            return false
         }
 
-        @discardableResult
-        func stopWorker() -> Bool {
-            requestStop()
-            return joinStopped()
-        }
+        // MARK: Rendering
 
-        private func prepareBuffers() throws {
-            let ringCapacity = UInt32(max(processingFrames * 32, 4096))
-            for ring in inputRings {
-                guard ring.initialize(minimumCapacity: ringCapacity) else {
-                    throw AudioHostError("Failed to allocate worker shard input buffer.")
-                }
-            }
-            stagedInputs = inputChannelOffsets.map { _ in
-                UnsafeMutablePointer<Float>.allocate(capacity: processingFrames)
-            }
-        }
-
-        private func shouldContinue() -> Bool {
-            shouldRunFlag.load() != 0
-        }
-
-        private func workerLoop() {
-            guard processingFrames > 0 else { return }
-            let sampleRate = tracks.first?.sampleRate ?? 0
-            let periodSeconds = sampleRate > 0 ? Double(processingFrames) / sampleRate : 0
+        private func workerLoop(generation current: UInt64) {
+            guard blockFrames > 0, let sampleRate = tracks.first?.sampleRate, sampleRate > 0 else { return }
             // Promote shard workers to Mach real-time scheduling without an
             // isolated AudioWorkInterval: benchmarked on multi-instance AI/ML
             // plugins, per-shard work intervals starve plugins' own internal
             // helper threads once performance cores saturate.
-            promoteCurrentThreadToRealtime(periodSeconds: periodSeconds)
-            runWorkerLoop()
-        }
+            promoteCurrentThreadToRealtime(periodSeconds: Double(blockFrames) / sampleRate)
 
-        private func runWorkerLoop() {
-            let frames = UInt32(processingFrames)
-            var windowStart = currentUptimeNanoseconds()
-            var windowWakeups: UInt64 = 0
-            var windowActive: UInt64 = 0
+            // Owned by this thread, so a stuck plugin never shares buffers with the replacement worker.
+            let staged = inputChannelOffsets.map { _ in UnsafeMutablePointer<Float>.allocate(capacity: blockFrames) }
+            defer { staged.forEach { $0.deallocate() } }
 
-            while shouldContinue() && !Thread.current.isCancelled {
-                // Permanent exit: a non-zero flag means the engine was
-                // invalidated (e.g. device change) and must be restarted.
-                if runtimeInvalidatedFlag.load() != 0 {
-                    return
+            var usage = UsageWindow(start: now())
+            // A replacement worker joins at the newest block.
+            var position = max(0, blockStart(at: input.end))
+            /// Missed input arrives all at once. How long that takes to work off says nothing about
+            /// the plugins, so it is not measured until this worker has caught up.
+            var settledGapEnd = 0
+
+            while shouldRunFlag.load() != 0, generation.load() == current, runtimeInvalidatedFlag.load() == 0 {
+                var blockEnd = blockStart(at: position) + blockFrames
+                // Blocks whose playback time has passed are not worth rendering. Dropping them lets a
+                // worker that fell behind return to schedule right away.
+                let firstUsefulFrame = Int(playedThrough.load()) - plan.delayFrames
+                if blockEnd <= firstUsefulFrame {
+                    // The worker itself woke up too late. That needs a larger buffer just like a slow plugin.
+                    recordNeededFrames(blockEnd: blockEnd, settledGapEnd: settledGapEnd)
+                    position = max(position, blockStart(at: firstUsefulFrame))
+                    blockEnd = blockStart(at: position) + blockFrames
                 }
-
-                switch processReadiness(frameCount: frames) {
-                case .ready:
-                    waitingForOutputSpaceFlag.store(0)
-                case .waitingForInput:
-                    waitingForOutputSpaceFlag.store(0)
+                let frameCount = blockEnd - position
+                let captured = input.end
+                guard captured >= blockEnd else {
+                    let gapEnd = input.gapEnd
+                    if captured >= gapEnd { settledGapEnd = gapEnd }
                     wakeup.wait()
-                    windowWakeups += 1
-                    updateTimingWindow(
-                        now: currentUptimeNanoseconds(),
-                        windowStart: &windowStart,
-                        windowWakeups: &windowWakeups,
-                        windowActiveNanoseconds: &windowActive
-                    )
-                    continue
-                case .waitingForOutputSpace:
-                    waitingForOutputSpaceFlag.store(1)
-                    // Re-check after setting the flag so we cannot miss a wakeup
-                    // from the consumer freeing output ring space concurrently.
-                    if processReadiness(frameCount: frames) == .ready {
-                        waitingForOutputSpaceFlag.store(0)
-                        break
-                    }
-                    wakeup.wait()
-                    waitingForOutputSpaceFlag.store(0)
-                    windowWakeups += 1
-                    updateTimingWindow(
-                        now: currentUptimeNanoseconds(),
-                        windowStart: &windowStart,
-                        windowWakeups: &windowWakeups,
-                        windowActiveNanoseconds: &windowActive
-                    )
+                    usage.wakeups += 1
+                    publish(&usage)
                     continue
                 }
 
-                let roundStart = currentUptimeNanoseconds()
-                stageInputRound(frameCount: frames)
-                for runtime in tracks {
-                    guard let input1 = inputPointer(for: runtime.inputStartChannelOffset) else { continue }
-                    let input2 = runtime.configuration.channelCount == 2
-                        ? inputPointer(for: runtime.inputStartChannelOffset + 1)
-                        : nil
-                    runtime.renderBufferedOutput(input1: input1, input2: input2)
+                let start = now()
+                for (index, channel) in inputChannelOffsets.enumerated() {
+                    let received = input.read(into: staged[index], channel: channel, at: position, count: frameCount)
+                    clearAudioBuffer(staged[index] + received, frameCount: frameCount - received)
                 }
-                signalStagedOutput()
-                let roundDuration = currentUptimeNanoseconds() - roundStart
-                renderTelemetry.record(durationNanoseconds: roundDuration)
-                windowActive += roundDuration
-                updateTimingWindow(
-                    now: currentUptimeNanoseconds(),
-                    windowStart: &windowStart,
-                    windowWakeups: &windowWakeups,
-                    windowActiveNanoseconds: &windowActive
-                )
-            }
-        }
-
-        private enum ProcessReadiness {
-            case ready
-            case waitingForInput
-            case waitingForOutputSpace
-        }
-
-        private func processReadiness(frameCount: UInt32) -> ProcessReadiness {
-            let hasInput = inputRings.allSatisfy { ring in
-                ring.availableRead() >= frameCount
-            }
-            guard hasInput else { return .waitingForInput }
-
-            let hasOutputSpace = tracks.allSatisfy { $0.canAcceptBufferedInput(frames: processingFrames) }
-            return hasOutputSpace ? .ready : .waitingForOutputSpace
-        }
-
-        private func stageInputRound(frameCount: UInt32) {
-            var droppedFrames: UInt32 = 0
-            for index in inputRings.indices {
-                let readFrames = inputRings[index].read(into: stagedInputs[index], count: frameCount)
-                if readFrames < frameCount {
-                    droppedFrames = max(droppedFrames, frameCount - readFrames)
-                    stagedInputs[index].advanced(by: Int(readFrames)).update(repeating: 0, count: processingFrames - Int(readFrames))
+                for track in tracks where generation.load() == current {
+                    guard let input1 = channelIndexMap[track.inputStartChannelOffset] else { continue }
+                    let input2 = channelIndexMap[track.inputStartChannelOffset + 1]
+                    track.renderBlock(at: position, frameCount: frameCount, input1: staged[input1], input2: input2.map { staged[$0] })
                 }
-            }
-            if droppedFrames > 0 {
-                recordDroppedFrames(droppedFrames)
+                let duration = now() - start
+                guard generation.load() == current else { return }
+                renderTelemetry.record(durationNanoseconds: duration)
+                position = blockEnd
+                recordNeededFrames(blockEnd: position, settledGapEnd: settledGapEnd)
+                usage.activeNanoseconds += duration
+                publish(&usage)
             }
         }
 
-        private func inputPointer(for channelOffset: Int) -> UnsafeMutablePointer<Float>? {
-            guard let index = channelIndexMap[channelOffset], index < stagedInputs.count else {
-                return nil
-            }
-            return stagedInputs[index]
+        /// How long a block took from being captured until now.
+        private func recordNeededFrames(blockEnd: Int, settledGapEnd: Int) {
+            guard blockEnd > warmupFrames, input.gapEnd == settledGapEnd else { return }
+            peakNeededFrames.storeMax(UInt64(max(0, input.end - blockEnd + hardwareFrames)))
         }
 
-        private func updateTimingWindow(
-            now: UInt64,
-            windowStart: inout UInt64,
-            windowWakeups: inout UInt64,
-            windowActiveNanoseconds: inout UInt64
-        ) {
-            let oneSecond: UInt64 = 1_000_000_000
-            guard now >= windowStart + oneSecond else { return }
+        private struct UsageWindow {
+            var start: UInt64
+            var wakeups: UInt64 = 0
+            var activeNanoseconds: UInt64 = 0
+        }
 
-            let elapsed = max(1, now - windowStart)
-            let utilization = min(UInt64(100), (windowActiveNanoseconds * 100) / elapsed)
-            peakUtilizationPercent.storeMax(utilization)
-            peakWakeupsPerSecond.storeMax(windowWakeups)
-
-            windowStart = now
-            windowWakeups = 0
-            windowActiveNanoseconds = 0
+        private func publish(_ usage: inout UsageWindow) {
+            let now = now()
+            guard now >= usage.start + 1_000_000_000 else { return }
+            peakUtilizationPercent.storeMax(min(100, usage.activeNanoseconds * 100 / (now - usage.start)))
+            peakWakeupsPerSecond.storeMax(usage.wakeups)
+            usage = UsageWindow(start: now)
         }
     }
-
 }

@@ -318,6 +318,38 @@ final class CompanionNetworkAccessTests: XCTestCase {
         return try? await (session.data(for: request).1 as? HTTPURLResponse)?.statusCode
     }
 
+    /// Companion must find the app again after something else held the port for a while.
+    func testLoopbackListenerRetriesUntilThePortIsFree() async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .init(rawValue: port)!)
+        let blocker = try NWListener(using: parameters)
+        blocker.newConnectionHandler = { $0.cancel() }
+        let blocked = expectation(description: "port taken")
+        blocker.stateUpdateHandler = { if case .ready = $0 { blocked.fulfill() } }
+        blocker.start(queue: .global())
+        await fulfillment(of: [blocked], timeout: 5)
+
+        let server = CompanionControlServer(port: port)
+        addTeardownBlock { server.stop() }
+        let failed = expectation(description: "reported as unavailable")
+        failed.assertForOverFulfill = false
+        let listening = expectation(description: "recovered")
+        try server.start(requestHandler: { _ in
+            .json(statusCode: 200, value: CompanionControlBasicErrorResponse(ok: true, message: ""))
+        }, stateHandler: { state in
+            switch state {
+            case .failed: failed.fulfill()
+            case .listening: listening.fulfill()
+            default: break
+            }
+        }, networkStateHandler: { _ in })
+        await fulfillment(of: [failed], timeout: 5)
+        blocker.cancel()
+        await fulfillment(of: [listening], timeout: 15)
+        let code = await status(host: "127.0.0.1")
+        XCTAssertEqual(code, 200)
+    }
+
     private func openPartialRequest(host: String, token: String) async throws -> NWConnection {
         let connection = NWConnection(host: .init(host), port: .init(rawValue: port)!, using: .tcp)
         connection.start(queue: .global())

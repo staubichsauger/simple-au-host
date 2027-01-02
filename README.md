@@ -56,9 +56,13 @@ Live vocal tuning needs ultra-low latency, while a livestream mastering chain ne
 
 SimpleAUHost lets you pick a latency class for each track:
 
-- **Realtime** — Runs directly on the hardware buffer for minimal latency (live tuning, monitors).
-- **Buffered** — Runs on a background worker in larger blocks for heavier inserts.
-- **Broadcast/Post** — Uses large blocks plus configurable safety preroll for resilient stream or mastering chains.
+- **Realtime** — Runs directly on the hardware buffer and adds no latency (live tuning, monitors).
+- **Buffered** — Adds its buffer as latency and gives plugins all of it to render (heavy or uneven plugins, such as de-feedback).
+- **Broadcast/Post** — Adds its buffer × preroll as latency and uses large blocks that save CPU (stream or mastering chains).
+
+These values are **added latency**: they come on top of your interface's own round trip, which every track has. The added delay is exactly what you set and never drifts. See [how the classes work](docs/user-guide.md#latency-classes--internal-buffers).
+
+If a plugin needs more time, the app recommends a buffer size instead of adding delay on its own.
 
 ![SimpleAUHost Setup view showing hardware buffer and per-class internal buffer sizes](docs/images/latency-setup.jpg)
 
@@ -82,7 +86,7 @@ Direct parameter-level integration is built in for:
 
 ### Protected templates & hands-off startup
 
-Set SimpleAUHost to open directly into **Perform**, load your show automatically, and even start the audio engine on launch.
+Set SimpleAUHost to open directly into **Perform**, load your show automatically, and even start the audio engine on launch. If the interface is unplugged or the app crashes, the audio restarts on its own.
 
 Turn on **Open as template** for a trusted master show: operators get the exact routing and plugins every week, update the setlist, and save a separate dated copy—without ever overwriting the original.
 
@@ -101,7 +105,7 @@ Turn on **Open as template** for a trusted master show: operators get the exact 
 
 With adaptive scheduling the MP3 encoder uses Background QoS to favor efficiency cores on Apple silicon. macOS chooses the actual cores. If any recording buffer exceeds 50% capacity, the encoder switches to Utility QoS until all buffers are at or below 25%. Live audio priorities stay unchanged.
 
-If a recording buffer overflows or a file fails, recording stops and a warning appears next to **REC**. Click it for details. Check the files before relying on an incomplete take.
+If the disk cannot keep up for about 20 seconds or a file fails, only that track's file ends. The other tracks continue, and a warning appears next to **REC**. Click it for details. Check the files before relying on an incomplete take. If the audio device fails, the recording continues in a new take once the engine is back.
 
 #### Record services automatically
 

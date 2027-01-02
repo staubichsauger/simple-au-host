@@ -36,13 +36,19 @@ extension MultiTrackViewModel {
                 self?.lastRecordingFolder = folder
                 if self?.recordingPhase == .starting { self?.recordingPhase = .active(.now) }
             },
+            trackFailed: { [weak self] message in
+                self?.recordingError = message
+                self?.controller.eventLog.record(.error, message)
+            },
             completed: { [weak self] failure in
+                guard let self else { return }
                 // Starting a take clears old errors, except when auto record retries.
                 if let failure {
-                    self?.recordingError = failure
-                    self?.autoRecordScheduler.didFail(now: Date())
+                    recordingError = failure
+                    // A take that was stopped on purpose needs no retry, even if a track was incomplete.
+                    if recordingPhase != .finishing { autoRecordScheduler.didFail(now: Date()) }
                 }
-                self?.recordingPhase = .idle
+                recordingPhase = .idle
             }
         )
         recordingError = nil

@@ -176,6 +176,63 @@ final class MP3RecordingTests: XCTestCase {
         }
     }
 
+    /// One track whose channel is missing must not end the others.
+    @MainActor
+    func testFailedTrackLeavesTheOthersRecording() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let recorder = MP3Recorder()
+        var missing = broadcast
+        missing.name = "Missing"
+        missing.outputStartChannel = 9
+        let warned = expectation(description: "Warned during the take")
+        let error = try await withCheckedThrowingContinuation { continuation in
+            do {
+                try recorder.start(tracks: [missing, broadcast], sampleRate: 48000, root: root, started: { _ in
+                    Self.sendTones([100, 200, 300, 400], to: recorder.output)
+                }, trackFailed: { message in
+                    XCTAssertTrue(message.contains("Missing"))
+                    warned.fulfill()
+                    Self.sendTones([100, 200, 300, 400], to: recorder.output)
+                    recorder.stop()
+                }, completed: { continuation.resume(returning: $0) })
+            } catch { continuation.resume(throwing: error) }
+        }
+        await fulfillment(of: [warned], timeout: 1)
+        XCTAssertTrue(try XCTUnwrap(error).contains("Missing"))
+        XCTAssertFalse(try XCTUnwrap(error).contains("Broadcast"))
+        let folder = try XCTUnwrap(FileManager.default.contentsOfDirectory(
+            at: root.appendingPathComponent("Recordings"), includingPropertiesForKeys: nil
+        ).first)
+        let audio = try AVAudioFile(forReading: folder.appendingPathComponent("02 - Broadcast (Post-FX).mp3"))
+        XCTAssertEqual(Double(audio.length), 96000, accuracy: 2400)
+    }
+
+    /// The buffer holds 20 seconds. All of it must reach the file when the disk falls behind.
+    @MainActor
+    func testTakeKeepsWhatWasCapturedBeforeTheDiskFellBehind() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let recorder = MP3Recorder()
+        let error = try await withCheckedThrowingContinuation { continuation in
+            do {
+                // Audio for four files arrives much faster than one thread can encode it.
+                try recorder.start(tracks: Array(repeating: broadcast, count: 4), sampleRate: 48000, root: root, started: { _ in
+                    for _ in 0..<70 { Self.sendTones([100, 200, 300, 400], to: recorder.output) }
+                }, trackFailed: { _ in recorder.stop() }, completed: { continuation.resume(returning: $0) })
+            } catch { continuation.resume(throwing: error) }
+        }
+        XCTAssertTrue(try XCTUnwrap(error).contains("too slow"))
+        let folder = try XCTUnwrap(FileManager.default.contentsOfDirectory(
+            at: root.appendingPathComponent("Recordings"), includingPropertiesForKeys: nil
+        ).first)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 4)
+        for file in files {
+            XCTAssertGreaterThan(Double(try AVAudioFile(forReading: file).length) / 48000, 20, file.lastPathComponent)
+        }
+    }
+
     @MainActor
     func testCompanionRecordingCommandsAndFeedback() throws {
         let model = MultiTrackViewModel()
@@ -213,6 +270,7 @@ final class MP3RecordingTests: XCTestCase {
         if injectNonFinite {
             storage[2 * rate + 1] = .nan
             storage[3 * rate + 2] = .infinity
+            storage[3 * rate + 9] = 1e9
             storage[4 * rate - 1] = -.infinity
         }
         tap.capture(buffers, frames: UInt32(rate))
