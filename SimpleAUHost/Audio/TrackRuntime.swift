@@ -333,6 +333,7 @@ extension MultiTrackAudioHostController {
         /// Renders one block. Its output becomes audible exactly `plan.delayFrames` after its input.
         func renderBlock(
             at position: Int,
+            frameCount: Int,
             input1: UnsafeMutablePointer<Float>,
             input2: UnsafeMutablePointer<Float>?
         ) {
@@ -340,27 +341,27 @@ extension MultiTrackAudioHostController {
                   renderState.compareExchange(expected: RenderState.idle, desired: RenderState.rendering) else { return }
             defer { renderState.store(RenderState.idle) }
             let renderStart = currentUptimeNanoseconds()
-            beginRendering(at: position, frameCount: plan.blockFrames)
+            beginRendering(at: position, frameCount: frameCount)
             let didRenderCleanly = render(
-                frameCount: plan.blockFrames,
+                frameCount: frameCount,
                 input1: input1,
                 input2: configuration.channelCount == 2 ? input2 : nil
             )
             guard !health.endStall(), let outputScratch1 else { return }
             recordRenderDuration(currentUptimeNanoseconds() - renderStart, includeInSteadyState: didRenderCleanly)
-            let stale = takeStaleFrames(of: plan.blockFrames, wasProcessed: didRenderCleanly)
-            output.write(outputScratch1, channel: 0, at: position, count: plan.blockFrames)
+            let stale = takeStaleFrames(of: frameCount, wasProcessed: didRenderCleanly)
+            output.write(outputScratch1, channel: 0, at: position, count: frameCount)
             if configuration.channelCount == 2, let outputScratch2 {
-                output.write(outputScratch2, channel: 1, at: position, count: plan.blockFrames)
+                output.write(outputScratch2, channel: 1, at: position, count: frameCount)
             }
             if position == output.end {
                 // Follows a plugin error. The blocks before this one still have to play.
                 for channel in 0..<configuration.channelCount { output.clear(channel: channel, at: position, count: stale) }
-                output.publish(from: position, count: plan.blockFrames)
+                output.publish(from: position, count: frameCount)
                 recordDroppedFrames(stale)
-            } else if stale < plan.blockFrames {
+            } else if stale < frameCount {
                 // Follows a gap. Unpublished frames count as part of it when their time comes.
-                output.publish(from: position + stale, count: plan.blockFrames - stale)
+                output.publish(from: position + stale, count: frameCount - stale)
             }
         }
 

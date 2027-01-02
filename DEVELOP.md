@@ -131,7 +131,7 @@ The engine enumerates devices and installed Audio Unit effects through `AudioHos
 
 The app uses one selected device for both input and output. There is no aggregate-device management or sample-rate conversion path.
 
-Some plugins (Defeedback, for example) render on threads of their own that they leave at the default priority. `raisePluginHelperThreads()` lifts these above normal apps while the engine runs. Otherwise any activity on the Mac delays the audio.
+Some plugins (Defeedback, for example) render on threads of their own that they leave at the default priority. `raisePluginHelperThreads()` lifts all threads with exactly this priority to a fixed one above normal apps, whatever plugin or framework they belong to. The engine monitor repeats it while the engine runs, and raised threads keep their priority afterwards. Otherwise any activity on the Mac delays the audio.
 
 Microphone permission gating happens in the view model before the controller is started.
 
@@ -163,7 +163,7 @@ Track latency class changes execution strategy:
 | --- | --- | --- | --- |
 | `realtime` | 0 | Hardware buffer | Less than one hardware buffer, shared by all Realtime tracks |
 | `buffered` | Buffer | Hardware buffer | The delay |
-| `broadcast`, preroll 1 | Buffer | Half the buffer | Delay − block + hardware buffer |
+| `broadcast`, preroll 1 | Buffer | Half the buffer, rounded down | Delay − block + hardware buffer |
 | `broadcast`, preroll 2 or 3 | Buffer × preroll | Buffer | Delay − block + hardware buffer |
 
 Blocks are whole multiples of the hardware buffer and never smaller than it. The hardware buffer counts as time to render because the first part of a block is already collected by the input callback that Realtime tracks wait for, too.

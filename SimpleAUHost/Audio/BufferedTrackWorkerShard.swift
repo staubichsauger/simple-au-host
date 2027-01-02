@@ -4,8 +4,9 @@ import Foundation
 extension MultiTrackAudioHostController {
     /// Renders a group of Buffered or Broadcast tracks on one thread.
     ///
-    /// Block boundaries are fixed multiples of the block size, so all workers of a class process the
-    /// same blocks and their tracks stay aligned no matter which worker finishes first.
+    /// Block boundaries only depend on the input, so all workers of a class process the same blocks and
+    /// their tracks stay aligned no matter which worker finishes first. After the hardware skipped part
+    /// of a callback, one shorter block lines them up with the callbacks again.
     final class BufferedTrackWorkerShard: @unchecked Sendable {
         let id: Int
         let latencyClass: TrackLatencyClass
@@ -87,7 +88,13 @@ extension MultiTrackAudioHostController {
 
         /// Called by the input callback. Wakes the worker only when a block became complete.
         func inputAdvanced(from previous: Int, to current: Int) {
-            if current / blockFrames != previous / blockFrames { wakeup.signal() }
+            if blockStart(at: current) != blockStart(at: previous) { wakeup.signal() }
+        }
+
+        /// Start of the block that contains `position`.
+        private func blockStart(at position: Int) -> Int {
+            let offset = (position - input.gapEnd % hardwareFrames) % blockFrames
+            return position - (offset < 0 ? offset + blockFrames : offset)
         }
 
         func wake() { wakeup.signal() }
@@ -154,20 +161,25 @@ extension MultiTrackAudioHostController {
 
             var usage = UsageWindow(start: now())
             // A replacement worker joins at the newest block.
-            var position = input.end / blockFrames * blockFrames
+            var position = max(0, blockStart(at: input.end))
             /// Missed input arrives all at once. How long that takes to work off says nothing about
             /// the plugins, so it is not measured until this worker has caught up.
             var settledGapEnd = 0
 
             while shouldRunFlag.load() != 0, generation.load() == current, runtimeInvalidatedFlag.load() == 0 {
-                let firstUsefulBlock = skippingExpiredBlocks(from: position)
-                if firstUsefulBlock != position {
+                var blockEnd = blockStart(at: position) + blockFrames
+                // Blocks whose playback time has passed are not worth rendering. Dropping them lets a
+                // worker that fell behind return to schedule right away.
+                let firstUsefulFrame = Int(playedThrough.load()) - plan.delayFrames
+                if blockEnd <= firstUsefulFrame {
                     // The worker itself woke up too late. That needs a larger buffer just like a slow plugin.
-                    recordNeededFrames(blockEnd: position + blockFrames, settledGapEnd: settledGapEnd)
-                    position = firstUsefulBlock
+                    recordNeededFrames(blockEnd: blockEnd, settledGapEnd: settledGapEnd)
+                    position = max(position, blockStart(at: firstUsefulFrame))
+                    blockEnd = blockStart(at: position) + blockFrames
                 }
+                let frameCount = blockEnd - position
                 let captured = input.end
-                guard captured >= position + blockFrames else {
+                guard captured >= blockEnd else {
                     let gapEnd = input.gapEnd
                     if captured >= gapEnd { settledGapEnd = gapEnd }
                     wakeup.wait()
@@ -178,18 +190,18 @@ extension MultiTrackAudioHostController {
 
                 let start = now()
                 for (index, channel) in inputChannelOffsets.enumerated() {
-                    let received = input.read(into: staged[index], channel: channel, at: position, count: blockFrames)
-                    clearAudioBuffer(staged[index] + received, frameCount: blockFrames - received)
+                    let received = input.read(into: staged[index], channel: channel, at: position, count: frameCount)
+                    clearAudioBuffer(staged[index] + received, frameCount: frameCount - received)
                 }
                 for track in tracks where generation.load() == current {
                     guard let input1 = channelIndexMap[track.inputStartChannelOffset] else { continue }
                     let input2 = channelIndexMap[track.inputStartChannelOffset + 1]
-                    track.renderBlock(at: position, input1: staged[input1], input2: input2.map { staged[$0] })
+                    track.renderBlock(at: position, frameCount: frameCount, input1: staged[input1], input2: input2.map { staged[$0] })
                 }
                 let duration = now() - start
                 guard generation.load() == current else { return }
                 renderTelemetry.record(durationNanoseconds: duration)
-                position += blockFrames
+                position = blockEnd
                 recordNeededFrames(blockEnd: position, settledGapEnd: settledGapEnd)
                 usage.activeNanoseconds += duration
                 publish(&usage)
@@ -200,14 +212,6 @@ extension MultiTrackAudioHostController {
         private func recordNeededFrames(blockEnd: Int, settledGapEnd: Int) {
             guard blockEnd > warmupFrames, input.gapEnd == settledGapEnd else { return }
             peakNeededFrames.storeMax(UInt64(max(0, input.end - blockEnd + hardwareFrames)))
-        }
-
-        /// Blocks whose playback time has passed are not worth rendering. Dropping them lets a worker
-        /// that fell behind return to schedule right away.
-        private func skippingExpiredBlocks(from position: Int) -> Int {
-            let firstUsefulFrame = Int(playedThrough.load()) - plan.delayFrames
-            guard position + blockFrames <= firstUsefulFrame else { return position }
-            return firstUsefulFrame / blockFrames * blockFrames
         }
 
         private struct UsageWindow {

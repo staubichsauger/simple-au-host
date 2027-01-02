@@ -225,7 +225,8 @@ final class EngineDelayTests: XCTestCase {
             for (average, spike) in [(0.5, 150.0), (0.3, 500), (0.8, 150), (0.1, 2_000)] {
                 let cost: @Sendable (Int, Int) -> Double = { call, frames in
                     // Spikes at the same points of the audio, whatever the block size.
-                    Double(frames) * average + ((call * frames + 1_920) % 3_840 < frames ? spike : 0)
+                    let spikes = (call * frames + frames + 1_919) / 3_840 - (call * frames + 1_919) / 3_840
+                    return Double(frames) * average + Double(spikes) * spike
                 }
                 let first = EngineSimulation(settings: settings(128, preroll: preroll)) { clock in
                     [.init(latencyClass: latencyClass, plugins: [TestPluginScript(clock: clock, cost: cost)])]
@@ -249,7 +250,8 @@ final class EngineDelayTests: XCTestCase {
                 try second.start()
                 second.run(cycles: 6_000)
                 XCTAssertEqual(second.controller.droppedFrameCount(), 0, "\(latencyClass) \(average) \(spike) -> \(frames)")
-                XCTAssertNil(second.controller.telemetrySnapshot().buffered.recommendation)
+                let replayed = second.controller.telemetrySnapshot()
+                XCTAssertNil((latencyClass == .buffered ? replayed.buffered : replayed.broadcast).recommendation)
                 second.stop()
             }
         }
@@ -315,6 +317,29 @@ final class EngineDelayTests: XCTestCase {
                 XCTAssertEqual([telemetry.buffered, telemetry.broadcast].compactMap(\.recommendation), [], "No buffer can fix the device.")
                 XCTAssertGreaterThanOrEqual(Int(simulation.controller.droppedFrameCount()), missedFrames, name)
                 if count <= 3 { XCTAssertEqual(Int(simulation.controller.droppedFrameCount()), missedFrames, name) }
+                simulation.stop()
+            }
+        }
+    }
+
+    /// Devices rarely skip whole callbacks. Blocks have to line up with the callbacks again afterwards,
+    /// or every later block has less time to render until the engine restarts.
+    func testRenderTimeIsTheSameAfterAnOddGap() throws {
+        for latencyClass in [TrackLatencyClass.buffered, .broadcast] {
+            for lostFrames in [5, 18, 178, 1_001] {
+                let window = TrackLatencyPlan(latencyClass: latencyClass, settings: settings(128), hardwareBufferSize: 32).renderWindowFrames
+                let simulation = EngineSimulation(settings: settings(128)) { clock in
+                    [.init(latencyClass: latencyClass, plugins: [TestPluginScript(clock: clock) { call, _ in
+                        call % 20 == 10 ? Double(window) : 1
+                    }])]
+                }
+                try simulation.start()
+                simulation.run(cycles: 200)
+                simulation.run(cycles: 1) { ($1.missesInput, $1.missesOutput, $1.frames) = (true, true, lostFrames) }
+                let recovered = simulation.hardware.time + simulation.plan(latencyClass).delayFrames
+                simulation.run(cycles: 1_000)
+                XCTAssertEqual(Set(simulation.result(track: 0).delays.keys), [128])
+                XCTAssertEqual(simulation.result(track: 0, from: recovered).gaps, [], "\(latencyClass) \(lostFrames)")
                 simulation.stop()
             }
         }

@@ -430,7 +430,9 @@ private let defaultThreadPriority: Int32 = 31
 let pluginHelperPriority: Int32 = 63
 
 /// The assigned priority, nil if the thread has ended.
-func threadPriority(_ thread: thread_t) -> Int32? {
+func threadPriority(_ thread: thread_t) -> Int32? { threadInfo(thread)?.pth_priority }
+
+func threadInfo(_ thread: thread_t) -> thread_extended_info_data_t? {
     var info = thread_extended_info_data_t()
     let size = MemoryLayout<thread_extended_info_data_t>.size / MemoryLayout<integer_t>.size
     var count = mach_msg_type_number_t(size)
@@ -439,5 +441,5 @@ func threadPriority(_ thread: thread_t) -> Int32? {
             thread_info(thread, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count)
         }
     }
-    return result == KERN_SUCCESS ? info.pth_priority : nil
+    return result == KERN_SUCCESS ? info : nil
 }

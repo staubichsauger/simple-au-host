@@ -279,13 +279,13 @@ SimpleAUHost lets low-latency live tracks and heavy broadcast tracks coexist on 
 | Buffered `128` | 128 | 128 | 256 frames (5.3 ms) |
 | Broadcast/Post `512`, preroll `1×` | 128 | 512 | 640 frames (13.3 ms) |
 
-A smaller hardware buffer therefore makes every track faster, but the added part stays the same. Plugins with internal look-ahead add their own latency as well.
+A smaller hardware buffer therefore makes every track faster, but the added part stays the same. Only if a size is no longer a whole multiple of the new hardware buffer does the app adjust it, and Setup shows the new value. Plugins with internal look-ahead add their own latency as well.
 
 - **The added latency is exactly what you set.** Setup shows it next to each field, and **Rack** shows it for each track including plugin look-ahead. It is the same after every start and never grows while the engine runs. Audio that is not ready in time becomes a short, counted gap instead of extra delay.
 - **Realtime** tracks share one hardware buffer of time. With **Render on several cores** (on by default), separate tracks render at the same time when one core would get tight. This does not change the delay. Plugins within one track always run one after another, so heavy AI/ML plugins such as de-feedback or noise reduction still belong on **Buffered** or **Broadcast/Post**. A Realtime track that is late can interrupt all tracks.
 - **Buffered** gives plugins all of the added latency to render a block: `128` means 128 frames of time, whatever the hardware buffer. This absorbs plugins that are quick most of the time but need much longer now and then. It does not lower the CPU load, because the blocks are no larger than in Realtime. If a plugin is late anyway, Realtime tracks are not affected.
-- **Broadcast/Post** collects large blocks first, which lowers the CPU load of many plugins. At `1×`, collecting uses up to half of the added latency and the rest is time to render. Each further **Broadcast preroll** step (`2×`, `3×`) adds another full buffer of latency as time to render.
-- **Buffered** and **Broadcast/Post** sizes must be whole multiples of the hardware buffer (at least 1×). Type a number and press `Return` (or click the confirm button that appears when edited).
+- **Broadcast/Post** collects large blocks first, which lowers the CPU load of many plugins. At `1×`, collecting uses up to half of the added latency and the rest is time to render. Each further **Broadcast preroll** step (`2×`, `3×`) adds another full buffer of latency. At `2×`, the blocks double as well, so about half of the added buffer is time to render. At `3×`, all of it is.
+- **Buffered** and **Broadcast/Post** sizes must be whole multiples of the hardware buffer (at least 1×). Blocks are rounded down to such a multiple too. Type a number and press `Return` (or click the confirm button that appears when edited).
 
 **Good starting points:**
 

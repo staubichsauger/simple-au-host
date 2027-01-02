@@ -40,6 +40,7 @@ final class EngineFaultTests: XCTestCase {
         let early = thread { Thread(block: $0).start() }
         let pooled = thread { DispatchQueue.global(qos: .default).async(execute: $0) }
         let pooledPriority = threadPriority(pooled)
+        func isFixed(_ thread: thread_t) -> Bool { threadInfo(thread)?.pth_policy != POLICY_TIMESHARE }
         XCTAssertEqual(threadPriority(early), 31)
 
         let simulation = EngineSimulation(tuning: quickTuning) { _ in [.init(latencyClass: .buffered)] }
@@ -48,6 +49,8 @@ final class EngineFaultTests: XCTestCase {
         let late = thread { Thread(block: $0).start() }
         XCTAssertTrue(waitUntil { threadPriority(late) == pluginHelperPriority })
         XCTAssertEqual(threadPriority(pooled), pooledPriority)
+        // macOS would lower busy helpers again if their priority was not fixed.
+        XCTAssertEqual([early, late, pooled].map(isFixed), [true, true, false])
         simulation.stop()
     }
 
