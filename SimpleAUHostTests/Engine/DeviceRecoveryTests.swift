@@ -174,7 +174,7 @@ final class DeviceRecoveryTests: XCTestCase {
         studio.hardware.changeConfiguration()
         try await studio.wait("recovery begins") { studio.viewModel.isRecovering }
         try await studio.wait("the engine is back") { studio.viewModel.isRunning && !studio.viewModel.isRecovering }
-        XCTAssertTrue(studio.eventLog.events.contains { $0.message.contains("did not respond while the engine stopped") })
+        XCTAssertTrue(studio.eventLog.events.contains { $0.message.contains("stopped responding while the engine was stopping") })
         hanging.releaseHang()
         try await studio.stop()
     }
@@ -191,7 +191,7 @@ final class DeviceRecoveryTests: XCTestCase {
         try await studio.wait("recovery begins") { studio.viewModel.isRecovering }
         try await studio.wait("it gives up") { !studio.viewModel.isRecovering && !studio.viewModel.isBusy }
         XCTAssertFalse(studio.viewModel.isRunning)
-        XCTAssertTrue(studio.viewModel.statusMessage.contains("Relaunch the app"), studio.viewModel.statusMessage)
+        XCTAssertTrue(studio.viewModel.statusMessage.contains("Relaunch SimpleAUHost"), studio.viewModel.statusMessage)
         release.signal()
     }
 
@@ -210,7 +210,7 @@ final class DeviceRecoveryTests: XCTestCase {
         studio.hardware.changeConfiguration()
         try await studio.wait("recovery begins") { studio.viewModel.isRecovering }
         try await studio.wait("it gives up") { !studio.viewModel.isRecovering && !studio.viewModel.isBusy }
-        XCTAssertTrue(studio.viewModel.statusMessage.contains("Relaunch the app"), studio.viewModel.statusMessage)
+        XCTAssertTrue(studio.viewModel.statusMessage.contains("Relaunch SimpleAUHost"), studio.viewModel.statusMessage)
         XCTAssertEqual(stops.withLock { $0 }, 2)
         release.signal()
     }

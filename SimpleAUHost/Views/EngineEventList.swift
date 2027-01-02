@@ -19,7 +19,7 @@ struct EngineEventList: View {
             }
         } content: {
             if events.isEmpty {
-                Text("Late audio, device problems and restarts appear here")
+                Text("Late audio, device problems, and restarts appear here")
                     .font(.system(size: 12))
                     .foregroundStyle(StudioTheme.mutedText)
             } else {

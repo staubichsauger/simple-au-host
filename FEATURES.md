@@ -12,7 +12,7 @@ A concise feature inventory for SimpleAUHost. For step-by-step workflows, see th
   - **Realtime** — runs directly on the hardware audio callback and adds no latency
   - **Buffered** — runs on a background worker with a fixed added latency of exactly the set buffer, all of it time to render
   - **Broadcast/Post** — runs on a background worker in large blocks, with a fixed added latency of the set buffer × preroll (`1×`–`3×`)
-- Live diagnostics for dropouts, exact delay, and render time, with a recommended buffer size when audio was late
+- Live diagnostics for dropouts, exact added latency, and render time, with a recommended buffer size when audio was late
 - Event log of late audio, device problems, restarts, and plugin failures
 
 ## Audio engine
@@ -22,7 +22,7 @@ A concise feature inventory for SimpleAUHost. For step-by-step workflows, see th
 - Hardware buffer size selection (preset or custom) within the device's supported range
 - Lock-free worker-thread processing for non-realtime tracks
 - Optional rendering of Realtime tracks on several cores without extra delay
-- Automatic restart after the interface was unplugged or reconfigured
+- Automatic restart if the interface is unplugged or reconfigured
 - Plugins that hang or produce invalid audio only affect their own track, except when they block the audio thread
 
 ## Shows, presets & startup automation
@@ -40,7 +40,7 @@ Workflow support:
 - Reusable full-chain presets and live-loadable parameter-only presets
 - Unsaved-change tracking and close/quit protection
 - Startup automation: open last saved or a specific show, protect a startup show as a template, launch directly into **Perform**, and auto-start the engine
-- Relaunch after a crash with unsaved changes, the running engine, and a continued recording
+- Automatic relaunch after a crash, restoring unsaved changes, restarting the engine, and continuing any active recording
 
 ## Perform track controls
 

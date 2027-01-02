@@ -95,7 +95,7 @@ struct ShowTabView: View {
                     StudioReadout(label: "Callbacks", value: viewModel.engineTelemetry.callbacks)
                     StudioReadout(label: "Realtime", value: viewModel.engineTelemetry.realtime)
                     StudioReadout(label: "Buffered", value: viewModel.engineTelemetry.buffered)
-                    StudioReadout(label: "Broadcast", value: viewModel.engineTelemetry.broadcast)
+                    StudioReadout(label: "Broadcast/Post", value: viewModel.engineTelemetry.broadcast)
                     warnings(viewModel.engineTelemetry.recommendations)
                 }
             } else {

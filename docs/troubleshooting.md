@@ -152,7 +152,7 @@ SimpleAUHost stores your ChurchTools login token in **macOS Keychain** so it sta
    - Increase the **hardware buffer size** in **Setup**.
    - Move non-monitoring tracks (like livestream or recording paths) from **Realtime** to **Buffered** or **Broadcast/Post**.
    - Set the recommended **Buffered** or **Broadcast/Post** buffer size.
-   - Raise **Broadcast preroll** (`2×` or `3×`). Like a larger buffer, this adds latency to these tracks.
+   - Raise **Broadcast preroll** (`2×` or `3×`). Like a larger buffer, this adds latency to **Broadcast/Post** tracks.
    - Bypass heavy or look-ahead plugins to find the culprit.
    - Close other CPU-heavy apps.
 
@@ -160,10 +160,10 @@ SimpleAUHost stores your ChurchTools login token in **macOS Keychain** so it sta
 > Don't move live vocal monitoring tracks into **Buffered** or **Broadcast/Post** just to hide CPU overload—those modes intentionally add latency.
 
 ### More dropouts on Buffered or Broadcast/Post after an update
-Older versions could hide late plugins by silently adding delay, up to about 90 ms. The delay is now exactly what Setup shows, so a buffer that is too small becomes audible. Set the size recommended in **Show > Diagnostics**. Then check any audio/video offset in your streaming software, because the delay of these tracks may have changed.
+Older versions could hide late plugins by silently adding delay, up to about 90 ms. The delay is now exactly what **Setup** shows, so a buffer that is too small becomes audible. Set the size recommended in **Show > Diagnostics**. Then check any audio/video offset in your streaming software, because the delay of these tracks may have changed.
 
 ### The engine shows "Waiting for…" or "Cannot restart yet"
-The show's interface is missing or refuses to start. Reconnect it, or press stop and choose another interface in **Setup**. SimpleAUHost keeps trying until then.
+The show's interface is missing or refuses to start. Reconnect it, or click **Stop** and choose another interface in **Setup**. SimpleAUHost keeps trying until then.
 
 ---
 

@@ -83,7 +83,7 @@ final class EngineDelayTests: XCTestCase {
             XCTAssertEqual(Set(simulation.result(track: index).delays.keys), [shown.delayFrames])
         }
         XCTAssertEqual(EngineTelemetryFormatter.delay(telemetry.buffered.delayFrames, sampleRate: 48_000), "128 fr / \(2.7.formatted()) ms")
-        XCTAssertTrue(EngineTelemetryFormatter.strings(for: telemetry).buffered.contains("delay 128 fr / \(2.7.formatted()) ms"))
+        XCTAssertTrue(EngineTelemetryFormatter.strings(for: telemetry).buffered.contains("added 128 fr / \(2.7.formatted()) ms"))
         simulation.stop()
 
         let viewModel = MultiTrackViewModel.forTesting()
@@ -127,7 +127,7 @@ final class EngineDelayTests: XCTestCase {
         let simulation = EngineSimulation(hardwareFrames: 32) { _ in [.init(latencyClass: .buffered)] }
         simulation.hardware.forcedBufferFrames = 256
         XCTAssertThrowsError(try simulation.start()) { error in
-            XCTAssertTrue(error.localizedDescription.contains("256 frames instead of the set 32"), error.localizedDescription)
+            XCTAssertTrue(error.localizedDescription.contains("256 frames instead of 32"), error.localizedDescription)
         }
         XCTAssertNil(simulation.controller.currentRuntime)
         XCTAssertEqual(simulation.hardware.restoredSettings, 1)
@@ -237,7 +237,7 @@ final class EngineDelayTests: XCTestCase {
                 let telemetry = first.controller.telemetrySnapshot()
                 let recommendation = (latencyClass == .buffered ? telemetry.buffered : telemetry.broadcast).recommendation
                 first.stop()
-                XCTAssertTrue(first.messages.contains { $0.contains("Try a \(latencyClass.title) buffer of") }, "\(first.messages)")
+                XCTAssertTrue(first.messages.contains { $0.contains("Try setting \(latencyClass.title) to") }, "\(first.messages)")
                 guard case .increase(latencyClass, let frames)? = recommendation else {
                     XCTFail("\(latencyClass) \(average) \(spike): \(String(describing: recommendation))")
                     continue

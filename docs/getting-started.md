@@ -56,7 +56,7 @@ If you accidentally clicked Don't Allow, enable SimpleAUHost under **System Sett
 5. Configure the track strip:
    - **Mono / Stereo** — Stereo tracks use two consecutive channels (for example, `3–4`).
    - **In** and **Out** — Pick your input and output channels.
-   - **Mode** — Pick **Realtime** for low-latency live paths, or **Buffered** / **Broadcast/Post** for heavier chains. The latency this adds to the track is shown next to it.
+   - **Mode** — Pick **Realtime** for low-latency live paths, or **Buffered** / **Broadcast/Post** for heavier chains. The latency this adds to the track is shown below it.
    - **Power button** — Make sure it is lit (enabled).
 6. Leave the plugin chain empty for your first test.
 7. Check for warnings: invalid routes turn amber in **Rack** and are listed in the **Show** tab.

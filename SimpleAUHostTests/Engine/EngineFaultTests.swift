@@ -77,7 +77,7 @@ final class EngineFaultTests: XCTestCase {
         XCTAssertNil(simulation.result(track: 3, from: replacedAt).firstSound)
 
         hanging.releaseHang()
-        XCTAssertTrue(simulation.runPaced(until: { simulation.messages.contains { $0.contains("responds again") } }))
+        XCTAssertTrue(simulation.runPaced(until: { simulation.messages.contains { $0.contains("is responding again") } }))
         let returnedAt = simulation.hardware.time
         simulation.runPaced(cycles: 50)
         XCTAssertEqual(Set(simulation.result(track: 3, from: returnedAt).delays.keys), [128])
@@ -205,7 +205,7 @@ final class EngineFaultTests: XCTestCase {
             }
         }
         gate.signal()
-        XCTAssertTrue(simulation.runPaced(until: { simulation.messages.contains { $0.contains("responds again") } }))
+        XCTAssertTrue(simulation.runPaced(until: { simulation.messages.contains { $0.contains("is responding again") } }))
         let returnedAt = simulation.hardware.time
         simulation.runPaced(cycles: 20)
         XCTAssertEqual(Set(simulation.result(track: hung, from: returnedAt).delays.keys), [0])
@@ -352,7 +352,7 @@ final class EngineFaultTests: XCTestCase {
         simulation.run(cycles: 1) { $1.missesOutput = true }
         simulation.run(cycles: 10)
         simulation.stop()
-        XCTAssertTrue(simulation.messages.contains { $0.contains("overloads") && $0.contains("outside of them") }, "\(simulation.messages)")
+        XCTAssertTrue(simulation.messages.contains { $0.contains("overload") && $0.contains("the cause is elsewhere") }, "\(simulation.messages)")
     }
 
     func testGapsAfterAResetAreLoggedToo() throws {
@@ -367,7 +367,7 @@ final class EngineFaultTests: XCTestCase {
             XCTAssertEqual(simulation.controller.droppedFrameCount(), 0)
         }
         simulation.stop()
-        XCTAssertEqual(simulation.messages.filter { $0.contains("missed 64 frames in 1 gaps") }.count, 2, "\(simulation.messages)")
+        XCTAssertEqual(simulation.messages.filter { $0.contains("missed 64 frames in 1 gap") }.count, 2, "\(simulation.messages)")
     }
 
     func testAGapDuringAResetCountsAfterIt() throws {
@@ -395,7 +395,7 @@ final class EngineFaultTests: XCTestCase {
         XCTAssertTrue(hasRun.withLock { $0 })
         XCTAssertEqual(simulation.controller.droppedFrameCount(), 32)
         simulation.stop()
-        XCTAssertTrue(simulation.messages.contains { $0.contains("missed 32 frames in 1 gaps") }, "\(simulation.messages)")
+        XCTAssertTrue(simulation.messages.contains { $0.contains("missed 32 frames in 1 gap") }, "\(simulation.messages)")
     }
 
     // MARK: Everything else a track does

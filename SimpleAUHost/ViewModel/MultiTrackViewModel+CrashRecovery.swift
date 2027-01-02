@@ -65,7 +65,8 @@ extension MultiTrackViewModel {
             hasAppliedStartupEnginePreference = true
             controller.eventLog.record(.error, "The app crashed several times in a row. The engine stays off.")
             presentStartFailureAlert(messages: [
-                "SimpleAUHost crashed \(RelaunchHistory.limit) times within 10 minutes, most likely because of a plugin. The engine stays off."
+                "SimpleAUHost crashed \(RelaunchHistory.limit) times within 10 minutes, most likely because of a plugin. "
+                + "The engine stayed off so you can check your plugins before starting it again."
             ])
             return lastExit != nil
         }
@@ -136,7 +137,7 @@ extension MultiTrackViewModel {
     /// For when a plugin blocks the audio thread: a new process is the only way back to audio.
     func relaunch(after fault: EngineFault) -> Bool {
         guard relaunchesAfterCrash, let crashRelauncher, crashRelauncher.isArmed, let recoveryStore else { return false }
-        statusMessage = "\(fault.message) Relaunching…"
+        statusMessage = "A plugin stopped responding. Relaunching…"
         controller.eventLog.record(.error, "Relaunching the app to bring the audio back.")
         recoveryStore.saveNow(makeRecoverySnapshot())
         // Give a recording the time to finish its files, but not for long.

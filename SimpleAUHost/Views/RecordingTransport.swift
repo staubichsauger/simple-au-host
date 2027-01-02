@@ -47,7 +47,7 @@ struct RecordingTransport: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("The recording continues once the audio is back. Click to end it instead.")
+                .help("Recording will resume in a new take once audio returns. Click to stop recording instead.")
             case .idle:
                 Button {
                     do { try viewModel.startRecording() } catch { viewModel.recordingError = error.localizedDescription }

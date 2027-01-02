@@ -22,7 +22,7 @@ struct RecoveredSessionAlertModifier: ViewModifier {
 
     private func message(_ snapshot: SessionRecoverySnapshot) -> String {
         let time = snapshot.savedAt.formatted(date: .abbreviated, time: .shortened)
-        let pause = viewModel.isRunning || viewModel.isRecovering ? " Restoring interrupts the audio for a moment." : ""
+        let pause = viewModel.isRunning || viewModel.isRecovering ? " Restoring will briefly interrupt audio." : ""
         return "SimpleAUHost ended unexpectedly. \"\(snapshot.name)\" had unsaved changes from \(time).\(pause)"
     }
 }

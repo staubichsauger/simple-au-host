@@ -26,7 +26,7 @@ enum EngineTelemetryFormatter {
         let cores = telemetry.realtimeHelperCount + 1
         return [
             detail.trackCount == 1 ? "1 track" : "\(detail.trackCount) tracks",
-            "delay 0",
+            "added 0",
             renderTime(detail),
             cores == 1 ? "1 core" : "\(cores) cores",
             "peak \(detail.peakTrackRenderDurationMicros) µs"
@@ -37,7 +37,7 @@ enum EngineTelemetryFormatter {
         guard telemetry.trackCount > 0 else { return "0 tracks" }
         return [
             telemetry.trackCount == 1 ? "1 track" : "\(telemetry.trackCount) tracks",
-            "delay \(delay(telemetry.delayFrames, sampleRate: sampleRate))",
+            "added \(delay(telemetry.delayFrames, sampleRate: sampleRate))",
             renderTime(telemetry),
             telemetry.workerShardCount == 1 ? "1 worker" : "\(telemetry.workerShardCount) workers",
             "peak \(telemetry.peakShardRenderDurationMicros) µs"

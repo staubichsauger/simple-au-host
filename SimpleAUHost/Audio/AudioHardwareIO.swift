@@ -25,7 +25,7 @@ struct AudioHardwareFormat {
     static func requireBufferSize(_ requested: Int, of device: String, actual: Int) throws {
         guard actual != requested else { return }
         throw AudioHostError(
-            "\(device) uses a hardware buffer of \(actual) frames instead of the set \(requested). Choose a buffer size the device supports, or close other apps that use it."
+            "\(device) is using a hardware buffer of \(actual) frames instead of \(requested). Choose a buffer size the device supports, or close other apps using it."
         )
     }
 }

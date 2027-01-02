@@ -48,13 +48,13 @@ enum EngineFault: Equatable, Sendable {
         case .callbackTooLarge:
             "The audio device asked for more audio at once than its buffer size allows."
         case .audioStalled:
-            "The audio device stopped asking for audio."
+            "The audio device stopped responding."
         case .inputLate:
             "The audio device delivers its input too late for Realtime tracks."
         case .audioThreadBlocked(let track, let plugin):
-            "\(plugin) on \(track) stopped responding and blocks all audio. Only relaunching the app can recover from this."
+            "\(plugin) on \(track) stopped responding and is blocking all audio. Relaunch SimpleAUHost to recover."
         case .stopTimedOut:
-            "A plugin did not respond while the engine stopped. Relaunch the app before the next show."
+            "A plugin stopped responding while the engine was stopping. Relaunch SimpleAUHost before the next show."
         }
     }
 

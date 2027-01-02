@@ -85,14 +85,14 @@ extension MultiTrackAudioHostController {
                 let name = track.configuration.name
                 if let plugin = stalledTracks[track.configuration.id], !track.isStalled {
                     stalledTracks[track.configuration.id] = nil
-                    eventLog.record(.info, "\(plugin) on \(name) responds again. The track is back.")
+                    eventLog.record(.info, "\(plugin) on \(name) is responding again. The track is back.")
                 }
                 guard let stuck = track.stuckPlugin(after: tuning.hangTimeout) else { continue }
                 if stuck.isOnAudioThread {
                     isAudioThreadBlocked = true
                     if !hasReportedBlockedAudioThread {
                         hasReportedBlockedAudioThread = true
-                        eventLog.record(.error, "\(stuck.name) on \(name) stopped responding and blocks all audio.")
+                        eventLog.record(.error, "\(stuck.name) on \(name) stopped responding and is blocking all audio.")
                     }
                     if track.stuckPlugin(after: tuning.audioThreadHangTimeout) != nil {
                         // Nobody may ask this plugin for its state anymore, they would hang as well.
@@ -102,7 +102,7 @@ extension MultiTrackAudioHostController {
                 } else if !track.isStalled {
                     track.markStalled()
                     stalledTracks[track.configuration.id] = stuck.name
-                    eventLog.record(.error, "\(stuck.name) on \(name) stopped responding. The track is silent, all others continue.")
+                    eventLog.record(.error, "\(stuck.name) on \(name) stopped responding. That track is silent; all others continue.")
                     if track.isRealtime {
                         runtime.pool?.replaceHelpers()
                     } else {
@@ -131,7 +131,7 @@ extension MultiTrackAudioHostController {
         private func reportInvalidAudio() {
             for track in runtime.tracks {
                 for plugin in track.consumeInvalidOutputPlugins() {
-                    eventLog.record(.error, "\(plugin) on \(track.configuration.name) produced invalid audio. It was muted and reset.")
+                    eventLog.record(.error, "\(plugin) on \(track.configuration.name) produced invalid audio. Its output was muted and the plugin was reset.")
                 }
             }
         }
@@ -177,7 +177,7 @@ extension MultiTrackAudioHostController {
             let gaps = late.reduce(0) { $0 + Self.increase(totals.trackGaps, reported.trackGaps, $1) }
             let frames = late.reduce(0) { $0 + Self.increase(totals.trackFrames, reported.trackFrames, $1) }
             let names = late.map(\.configuration.name).formatted(.list(type: .and))
-            var message = "\(latencyClass.title) audio was late on \(names): \(gaps) gaps, \(frames) frames."
+            var message = "\(latencyClass.title) audio was late on \(names): \(Self.count(gaps, "gap")), \(frames) frames."
             let telemetry = runtime.telemetry()
             let detail = switch latencyClass {
             case .realtime: telemetry.realtime
@@ -188,7 +188,7 @@ extension MultiTrackAudioHostController {
                 message += " Rendering took up to \(detail.peakNeededFrames) of \(detail.renderWindowFrames) available frames."
                 message += " " + recommendation.message(sampleRate: runtime.format.sampleRate)
             } else {
-                message += " Since the plugins finished starting up, rendering has stayed within its time. No buffer change is needed."
+                message += " Since the plugins finished starting up, rendering has stayed on time. No buffer change is needed."
             }
             return message
         }
@@ -198,13 +198,16 @@ extension MultiTrackAudioHostController {
             let frames = Self.increase(totals.hardwareFrames, reported.hardwareFrames)
             let overloads = totals.overloads - reported.overloads
             guard gaps > 0 || overloads > 0 else { return nil }
-            var message = "The audio device missed \(frames) frames in \(gaps) gaps"
-            message += overloads > 0 ? " and reported \(overloads) overloads." : "."
+            let events = [
+                gaps > 0 ? "missed \(frames) frames in \(Self.count(gaps, "gap"))" : nil,
+                overloads > 0 ? "reported \(Self.count(overloads, "overload"))" : nil
+            ]
+            var message = "The audio device " + events.compactMap(\.self).joined(separator: " and ") + "."
             if totals.resyncs > reported.resyncs { message += " Playback returned to its set delay." }
             if let recommendation = runtime.recommendation(for: .realtime) {
                 message += " " + recommendation.message(sampleRate: runtime.format.sampleRate)
             } else if !runtime.realtimeTracks.isEmpty {
-                message += " The Realtime plugins stayed within their time, so the cause is outside of them."
+                message += " Realtime plugins stayed on time, so the cause is elsewhere."
             }
             return message
         }
@@ -214,6 +217,8 @@ extension MultiTrackAudioHostController {
         }
 
         private static func increase(_ current: UInt64, _ previous: UInt64) -> UInt64 { current - previous }
+
+        private static func count(_ number: UInt64, _ noun: String) -> String { "\(number) \(noun)\(number == 1 ? "" : "s")" }
     }
 }
 

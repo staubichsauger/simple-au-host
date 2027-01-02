@@ -55,7 +55,7 @@ extension MultiTrackViewModel {
             return
         }
         recoveryAttempt = 0
-        let recovery = EngineRecovery(reason: "The engine starts on launch.")
+        let recovery = EngineRecovery(reason: "Started automatically on launch.")
         self.recovery = recovery
         self.resumesRecording = resumesRecording
         startRecoveryTask(recovery, startsNow: true)
@@ -156,7 +156,7 @@ extension MultiTrackViewModel {
             do {
                 try self.startRecording()
             } catch {
-                self.recordingError = "The recording did not continue. \(error.localizedDescription)"
+                self.recordingError = "Recording could not resume. \(error.localizedDescription)"
             }
         }
     }

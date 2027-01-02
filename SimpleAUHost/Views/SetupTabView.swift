@@ -163,11 +163,14 @@ struct SetupTabView: View {
                     )
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12))
-                    .help("Leaves more time for heavy plugins. The delay stays the same.")
+                    .help("Renders separate Realtime tracks at the same time when one core gets tight. Delay stays the same.")
                 }
 
                 StudioFormRow("") {
-                    Text("Added on top of the interface's own latency. Sizes must be multiples of the hardware buffer.")
+                    Text("""
+                    Buffered and Broadcast/Post add this latency on top of the interface round trip. Realtime adds none. \
+                    Sizes must be multiples of the hardware buffer.
+                    """)
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.mutedText)
                 }

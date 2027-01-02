@@ -240,9 +240,9 @@ SimpleAUHost gives you three ways to reuse track processing (all found in a trac
 | **Callbacks** | Observed hardware input/output callback frame sizes. |
 | **Realtime** | Active Realtime tracks, added delay (always 0), and the cores they use. |
 | **Buffered** | Buffered tracks and their exact added delay, in frames and milliseconds. |
-| **Broadcast** | Broadcast/Post tracks and their exact added delay. |
+| **Broadcast/Post** | Broadcast/Post tracks and their exact added delay. |
 
-Each class also shows how much time it needed at most, such as `used 48 of 128 fr`. If a class needs more than it has, its audio drops out and a **buffer recommendation** appears below the table. SimpleAUHost never changes a buffer on its own.
+Each class also shows how much time it needed at most, such as `used 48 of 128 fr`. If a class needs more than it has, its audio drops out and a **buffer recommendation** appears below the metrics. SimpleAUHost never changes a buffer on its own.
 
 - **Events:** Lists late audio with the recommended buffer size, device problems, restarts, and plugins that stopped responding or produced invalid audio. The magnifier button shows the log in Finder (`~/Library/Logs/SimpleAUHost/engine.log`). At 2 MB, which is well over 10,000 events, it becomes `engine.previous.log` and a new one starts. Events are recorded even while **Live** is off.
 
@@ -259,7 +259,7 @@ Each class also shows how much time it needed at most, such as `used 48 of 128 f
 
 All tracks share one **Interface** (displayed with its sample rate). Click the refresh icon next to the menu if you plug in, unplug, or reconfigure hardware.
 
-Pick a **Buffer size** from the menu, or type a custom frame count within the supported range and press `Return`. Smaller buffers give lower latency; larger buffers give more stability. Stop the engine to change device or buffer settings. If the interface does not accept the size, the engine does not start and tells you which size the interface uses.
+Pick a **Buffer size** from the menu, or type a custom frame count within the supported range and press `Return`. Smaller buffers give lower latency; larger buffers give more stability. Stop the engine to change device or buffer settings. If the interface does not accept the size, the engine does not start and tells you which size the interface is using.
 
 ### Latency classes & internal buffers
 
@@ -279,13 +279,13 @@ SimpleAUHost lets low-latency live tracks and heavy broadcast tracks coexist on 
 | Buffered `128` | 128 | 128 | 256 frames (5.3 ms) |
 | Broadcast/Post `512`, preroll `1×` | 128 | 512 | 640 frames (13.3 ms) |
 
-A smaller hardware buffer therefore makes every track faster, but the added part stays the same. Only if a size is no longer a whole multiple of the new hardware buffer does the app adjust it, and Setup shows the new value. Plugins with internal look-ahead add their own latency as well.
+A smaller hardware buffer therefore lowers the total latency of every track, while the added latency stays the same. Only if a size is no longer a whole multiple of the new hardware buffer does the app adjust it, and **Setup** shows the new value. Plugins with internal look-ahead add their own latency as well.
 
-- **The added latency is exactly what you set.** Setup shows it next to each field, and **Rack** shows it for each track including plugin look-ahead. It is the same after every start and never grows while the engine runs. Audio that is not ready in time becomes a short, counted gap instead of extra delay.
+- **The added latency is exactly what you set.** **Setup** shows it next to each field, and **Rack** shows it for each track (including plugin look-ahead while the engine runs). It is the same after every start and never grows while the engine runs. Audio that is not ready in time becomes a short, counted gap instead of extra delay.
 - **Realtime** tracks share one hardware buffer of time. With **Render on several cores** (on by default), separate tracks render at the same time when one core would get tight. This does not change the delay. Plugins within one track always run one after another, so heavy AI/ML plugins such as de-feedback or noise reduction still belong on **Buffered** or **Broadcast/Post**. A Realtime track that is late can interrupt all tracks.
 - **Buffered** gives plugins all of the added latency to render a block: `128` means 128 frames of time, whatever the hardware buffer. This absorbs plugins that are quick most of the time but need much longer now and then. It does not lower the CPU load, because the blocks are no larger than in Realtime. If a plugin is late anyway, Realtime tracks are not affected.
-- **Broadcast/Post** collects large blocks first, which lowers the CPU load of many plugins. At `1×`, collecting uses up to half of the added latency and the rest is time to render. Each further **Broadcast preroll** step (`2×`, `3×`) adds another full buffer of latency. At `2×`, the blocks double as well, so about half of the added buffer is time to render. At `3×`, all of it is.
-- **Buffered** and **Broadcast/Post** sizes must be whole multiples of the hardware buffer (at least 1×). Blocks are rounded down to such a multiple too. Type a number and press `Return` (or click the confirm button that appears when edited).
+- **Broadcast/Post** collects large blocks first, which lowers the CPU load of many plugins. At `1×`, collecting uses up to half of the added latency and the rest is time to render. Each further **Broadcast preroll** step (`2×`, `3×`) adds another full buffer of latency. At `2×`, the blocks also grow to the full Broadcast/Post size, so about half of that extra buffer goes to render time. At `3×`, the block size stays the same, so all of that extra buffer is time to render.
+- **Buffered** and **Broadcast/Post** sizes must be whole multiples of the hardware buffer (at least 1×). Broadcast/Post block sizes are rounded down to a multiple of the hardware buffer too. Type a number and press `Return` (or click the confirm button that appears when edited).
 
 **Good starting points:**
 
@@ -337,8 +337,8 @@ Under **Setup > On Launch**, you can automate how SimpleAUHost opens for recurri
 
 ### When something fails during a show
 
-- **Interface unplugged, or its settings changed:** The engine restarts on its own as soon as the interface is back, with the same settings. Until then the status shows what it is waiting for, and the stop button ends the attempts. A recording continues in a new take. Until then the record button shows **REC waiting…**, and a click ends the recording instead. SimpleAUHost never switches to another interface.
-- **A plugin stops responding:** Its track goes silent and the other tracks continue. If the plugin recovers, the track comes back.
+- **Interface unplugged, or its settings changed:** The engine restarts on its own with the same settings as soon as the interface is back. While waiting, the status bar shows why, and clicking **Stop** cancels the retries. An active recording continues in a new take once audio returns; while waiting, a manually started recording shows **REC waiting…** (click it to stop recording instead). SimpleAUHost never switches to another interface.
+- **A plugin stops responding:** Usually only its track goes silent while the other tracks continue, and it comes back if the plugin recovers. If a **Realtime** plugin blocks the main audio thread for 5 seconds, all audio stops and SimpleAUHost relaunches (when **Relaunch and continue** is on).
 - **A plugin produces invalid audio:** The signal is muted before it reaches an output, and the plugin is reset.
 - **The app ends unexpectedly:** Unsaved changes are written about once a second. If the app did not relaunch itself, it offers to restore them the next time you open it. Changes in an open plugin editor are included once you close the editor.
 

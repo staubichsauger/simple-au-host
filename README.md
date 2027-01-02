@@ -60,7 +60,7 @@ SimpleAUHost lets you pick a latency class for each track:
 - **Buffered** — Adds its buffer as latency and gives plugins all of it to render (heavy or uneven plugins, such as de-feedback).
 - **Broadcast/Post** — Adds its buffer × preroll as latency and uses large blocks that save CPU (stream or mastering chains).
 
-These values are **added latency**: they come on top of your interface's own round trip, which every track has. The added delay is exactly what you set and never drifts. [How the classes work](docs/user-guide.md#latency-classes--internal-buffers)
+These values are **added latency**: they come on top of your interface's own round trip, which every track has. The added delay is exactly what you set and never drifts. See [how the classes work](docs/user-guide.md#latency-classes--internal-buffers).
 
 If a plugin needs more time, the app recommends a buffer size instead of adding delay on its own.
 

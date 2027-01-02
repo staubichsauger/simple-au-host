@@ -118,9 +118,9 @@ enum BufferRecommendation: Equatable, Sendable {
     func message(sampleRate: Double) -> String {
         switch self {
         case .increase(.realtime, let frames):
-            return "Try a hardware buffer of \(frames) frames (\(Self.milliseconds(frames, sampleRate)) ms)."
+            return "Try a hardware buffer of \(frames) frames (\(Self.milliseconds(frames, sampleRate)) ms) in Setup."
         case .increase(let latencyClass, let frames):
-            return "Try a \(latencyClass.title) buffer of \(frames) frames (\(Self.milliseconds(frames, sampleRate)) ms)."
+            return "Try setting \(latencyClass.title) to \(frames) frames (\(Self.milliseconds(frames, sampleRate)) ms) in Setup."
         case .overloaded(let latencyClass):
             return "The \(latencyClass.title) plugins need more processing time than any buffer size provides. Use fewer or lighter plugins."
         }
