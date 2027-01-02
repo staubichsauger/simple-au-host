@@ -297,6 +297,7 @@ private enum PluginEditorFactory {
 extension MultiTrackAudioHostController.TrackRuntime {
     @MainActor
     func makePluginEditorSession(pluginID: UUID?) async throws -> MultiTrackAudioHostController.HostedPluginEditorSession {
+        try requireResponsive()
         let pluginRuntime: PluginRuntime
         if let pluginID {
             guard let resolvedPlugin = plugins.first(where: { $0.insert.id == pluginID }) else {

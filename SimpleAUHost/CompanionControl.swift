@@ -272,6 +272,9 @@ final class CompanionControlServer: @unchecked Sendable {
     private var networkListeners: [String: NWListener] = [:]
     private var readyNetworkAddresses: Set<String> = []
     private var networkStateHandler: NetworkStateHandler?
+    private var loopbackRetry: DispatchWorkItem?
+    private var loopbackRetryDelay = 1.0
+    private static let maximumRetryDelay = 30.0
 
     init(port: UInt16 = CompanionControlDefaults.port) {
         self.port = port
@@ -287,46 +290,70 @@ final class CompanionControlServer: @unchecked Sendable {
         // it there. Hop onto the queue synchronously so `start()` keeps its
         // throwing signature. Must not be called from `queue` itself.
         try queue.sync {
-            guard listener == nil else { return }
+            guard self.requestHandler == nil else { return }
 
             self.requestHandler = requestHandler
             self.stateHandler = stateHandler
             self.networkStateHandler = networkStateHandler
 
-            let listener = try makeListener(address: CompanionControlDefaults.host)
-            self.listener = listener
-
-            let url = "http://\(CompanionControlDefaults.host):\(port)"
-            stateHandler(.starting(url: url))
-
-            listener.stateUpdateHandler = { [weak self, weak listener] state in
-                guard let self, let listener, self.listener === listener else { return }
-                switch state {
-                case .ready:
-                    self.stateHandler?(.listening(url: url))
-                case .failed(let error):
-                    listener.stateUpdateHandler = nil
-                    self.listener = nil
-                    listener.cancel()
-                    self.stateHandler?(.failed(message: error.localizedDescription))
-                case .cancelled:
-                    self.listener = nil
-                    self.stateHandler?(.stopped)
-                default:
-                    break
-                }
+            do {
+                try openLoopbackListener()
+            } catch {
+                scheduleLoopbackRetry()
+                throw error
             }
-
-            listener.newConnectionHandler = { [weak self, weak listener] connection in
-                guard let self, let listener, self.listener === listener else {
-                    connection.cancel()
-                    return
-                }
-                self.accept(connection, on: CompanionControlDefaults.host)
-            }
-
-            listener.start(queue: queue)
         }
+    }
+
+    private func openLoopbackListener() throws {
+        let listener = try makeListener(address: CompanionControlDefaults.host)
+        self.listener = listener
+
+        let url = "http://\(CompanionControlDefaults.host):\(port)"
+        stateHandler?(.starting(url: url))
+
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard let self, let listener, self.listener === listener else { return }
+            switch state {
+            case .ready:
+                self.loopbackRetryDelay = 1
+                self.stateHandler?(.listening(url: url))
+            case .failed(let error), .waiting(let error):
+                listener.stateUpdateHandler = nil
+                self.listener = nil
+                listener.cancel()
+                self.stateHandler?(.failed(message: error.localizedDescription))
+                self.scheduleLoopbackRetry()
+            case .cancelled:
+                self.listener = nil
+                self.stateHandler?(.stopped)
+            default:
+                break
+            }
+        }
+
+        listener.newConnectionHandler = { [weak self, weak listener] connection in
+            guard let self, let listener, self.listener === listener else {
+                connection.cancel()
+                return
+            }
+            self.accept(connection, on: CompanionControlDefaults.host)
+        }
+
+        listener.start(queue: queue)
+    }
+
+    /// The port may be taken for a moment, or the system may close the listener during sleep.
+    /// Companion must find the app again without anybody restarting it.
+    private func scheduleLoopbackRetry() {
+        loopbackRetry?.cancel()
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self, self.listener == nil, self.requestHandler != nil else { return }
+            do { try self.openLoopbackListener() } catch { self.scheduleLoopbackRetry() }
+        }
+        loopbackRetry = retry
+        queue.asyncAfter(deadline: .now() + loopbackRetryDelay, execute: retry)
+        loopbackRetryDelay = min(loopbackRetryDelay * 2, Self.maximumRetryDelay)
     }
 
     /// Opens and closes network listeners to match `addresses`. Unchanged listeners and
@@ -439,6 +466,7 @@ final class CompanionControlServer: @unchecked Sendable {
         // same state there. `self` is captured strongly so the server survives
         // until teardown completes even if the owner releases it right after.
         queue.async {
+            self.loopbackRetry?.cancel()
             let sessions = Array(self.activeSessions.values)
             self.activeSessions.removeAll()
             for session in sessions {

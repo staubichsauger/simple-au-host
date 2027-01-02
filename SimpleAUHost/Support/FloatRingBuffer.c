@@ -32,6 +32,11 @@ bool SAHFloatRingBufferInit(SAHFloatRingBuffer *buffer, uint32_t minimumCapacity
         return false;
     }
 
+    // Fresh pages are mapped on first use. Use them now, so the audio thread never has to wait for that.
+    for (size_t index = 0; index < newCapacity; index += 1024) {
+        ((volatile float *)newStorage)[index] = 0;
+    }
+
     if (buffer->storage != NULL) {
         free(buffer->storage);
     }

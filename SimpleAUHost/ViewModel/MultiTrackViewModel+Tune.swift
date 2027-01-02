@@ -136,6 +136,8 @@ extension MultiTrackViewModel {
         do {
             let affectedInstances = try controller.applyTuneStrength(strength, to: trackID)
             refreshTuneStrengthSelectionFromRunningEngine(for: trackID)
+            // The next start restores the plugin's state, so a crash must not bring back the old strength.
+            captureLivePluginStates(of: trackID)
             statusMessage = affectedInstances > 0
                 ? "Set \(tracks[trackIndex].name) to \(tracks[trackIndex].tuneStrength.title) tune strength."
                 : "No running tuner instances were found on \(tracks[trackIndex].name)."

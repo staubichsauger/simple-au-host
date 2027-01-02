@@ -8,15 +8,19 @@ final class AppCloseCoordinator: NSObject, ObservableObject, NSWindowDelegate {
         let documentName: () -> String
         let save: () -> Bool
         let finishRecordingIfNeeded: (@escaping @MainActor @Sendable () -> Void) -> Bool
+        let willTerminate: () -> Void
     }
 
     private weak var observedWindow: NSWindow?
     private var allowsNextWindowClose = false
     private var isFinishingRecording = false
     private var handler: Handler?
+    private var willTerminate: (() -> Void)?
 
     func updateHandler(_ handler: Handler?) {
         self.handler = handler
+        // The window may already be gone when the app terminates.
+        if let handler { willTerminate = handler.willTerminate }
     }
 
     func attach(to window: NSWindow) {
@@ -62,6 +66,10 @@ final class AppCloseCoordinator: NSObject, ObservableObject, NSWindowDelegate {
         return isFinishingRecording ? .terminateLater : .terminateNow
     }
 
+    func applicationWillTerminate() {
+        willTerminate?()
+    }
+
     private func confirmSessionChanges() -> Bool {
         guard let handler, handler.hasUnsavedChanges() else {
             return true
@@ -97,6 +105,10 @@ final class SimpleAUHostAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         closeCoordinator?.confirmApplicationTermination() ?? .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        closeCoordinator?.applicationWillTerminate()
     }
 }
 

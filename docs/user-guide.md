@@ -235,14 +235,16 @@ SimpleAUHost gives you three ways to reuse track processing (all found in a trac
 
 | Metric | What it tells you |
 | --- | --- |
-| **Dropouts** | Underrun or overrun events detected by the audio engine. |
+| **Dropouts** | Times audio was not ready and became a short gap. |
 | **Dropped frames** | Total audio frames lost during those dropouts. |
 | **Callbacks** | Observed hardware input/output callback frame sizes. |
-| **Ring** | Peak ring-buffer fill level between threads. |
-| **Workers** | Background worker count, render time, utilization, and wakeups. |
-| **Realtime** | Active realtime tracks and average/peak render time. |
-| **Buffered** | Buffered track load and timing. |
-| **Broadcast** | Broadcast/Post track load and timing. |
+| **Realtime** | Active Realtime tracks, added delay (always 0), and the cores they use. |
+| **Buffered** | Buffered tracks and their exact added delay, in frames and milliseconds. |
+| **Broadcast** | Broadcast/Post tracks and their exact added delay. |
+
+Each class also shows how much time it needed at most, such as `used 48 of 128 fr`. If a class needs more than it has, its audio drops out and a **buffer recommendation** appears below the table. SimpleAUHost never changes a buffer on its own.
+
+- **Events:** Lists late audio with the recommended buffer size, device problems, restarts, and plugins that stopped responding or produced invalid audio. The magnifier button shows the complete log in Finder (`~/Library/Logs/SimpleAUHost/engine.log`). Events are recorded even while **Live** is off.
 
 > [!NOTE]
 > Live telemetry only runs while the **Show** tab is open, **Live** is switched on, and the engine is running—so it adds zero overhead while you are in **Perform**.
@@ -257,7 +259,7 @@ SimpleAUHost gives you three ways to reuse track processing (all found in a trac
 
 All tracks share one **Interface** (displayed with its sample rate). Click the refresh icon next to the menu if you plug in, unplug, or reconfigure hardware.
 
-Pick a **Buffer size** from the menu, or type a custom frame count within the supported range and press `Return`. Smaller buffers give lower latency; larger buffers give more stability. Stop the engine to change device or buffer settings.
+Pick a **Buffer size** from the menu, or type a custom frame count within the supported range and press `Return`. Smaller buffers give lower latency; larger buffers give more stability. Stop the engine to change device or buffer settings. If the interface does not accept the size, the engine does not start and tells you which size the interface uses.
 
 ### Latency classes & internal buffers
 
@@ -266,12 +268,14 @@ SimpleAUHost lets low-latency live tracks and heavy broadcast tracks coexist on 
 | Class | How it runs | Best for |
 | --- | --- | --- |
 | **Realtime** | Directly on the hardware audio callback | Live vocal tuning, stage monitoring, latency-critical paths |
-| **Buffered** | Background worker in larger blocks | Heavier inserts where a little extra latency is fine |
+| **Buffered** | Background worker with a fixed delay | Heavier inserts where a little extra latency is fine |
 | **Broadcast/Post** | Background worker in large blocks + safety preroll | Livestream, recording, or mastering chains where zero dropouts matter most |
 
-- **Realtime** always matches the hardware buffer size. All Realtime tracks render sequentially on the single hardware output callback thread, so keep Realtime for low-latency live paths and place heavy AI/ML or CPU-intensive plugins (such as AI de-feedback or noise-reduction processors) on **Buffered** or **Broadcast/Post** tracks so separate tracks can run in parallel across worker shards (each track's own plugin chain still renders serially).
+- **The delay is exactly what you set.** Realtime adds none. Buffered adds its buffer, and Broadcast/Post adds its buffer × preroll. Setup shows the result next to each field. It is the same after every start and never grows while the engine runs. Audio that is not ready in time becomes a short, counted gap instead of extra delay.
+- **Realtime** tracks share one hardware buffer of time. With **Render on several cores** (on by default), separate tracks render at the same time when one core would get tight. This does not change the delay. Plugins within one track always run one after another, so heavy AI/ML plugins such as de-feedback or noise reduction still belong on **Buffered** or **Broadcast/Post**.
 - **Buffered** and **Broadcast/Post** internal sizes must be whole multiples of the hardware buffer (at least 1×). Type a number and press `Return` (or click the confirm button that appears when edited).
-- **Broadcast preroll** (`1×`, `2×`, or `3×` of the Broadcast block) trades extra latency for extra dropout protection.
+- At `1×`, half of the buffer collects audio and the other half is time to render it, so plugins receive blocks of half the buffer. From `2×`, they receive blocks of the full buffer.
+- **Broadcast preroll** (`1×`, `2×`, or `3×` of the Broadcast buffer) trades a fixed extra delay for more time to render.
 
 **Good starting points:**
 
@@ -311,7 +315,8 @@ Under **Setup > On Launch**, you can automate how SimpleAUHost opens for recurri
 - **Open a show → Specific:** Click **Choose…** to pick a fixed `.sahsession` file (click **×** to clear it).
 - **Open as template** *(with Specific selected)*: Loads the chosen show *without* linking it as the save target. When the operator presses **Save**, SimpleAUHost opens **Save As** so the master file can never be overwritten by accident.
 - **Start in Perform:** Opens straight into the **Perform** tab.
-- **Engine: Start automatically:** Starts the audio engine automatically right after loading the startup show. *(Standard device, permission, and routing checks still run—always rehearse unattended startup first.)*
+- **Engine: Start automatically:** Starts the audio engine automatically right after loading the startup show. If the show's interface is not connected yet, SimpleAUHost waits for it. *(Permission and routing checks still run—always rehearse unattended startup first.)*
+- **After a crash: Relaunch and continue** *(on by default)*: Opens SimpleAUHost again after a crash, with unsaved changes, and restarts the engine if it was running. It also relaunches when a plugin blocks all audio for 5 seconds. After three crashes within 10 minutes, the show opens but the engine stays off. **Quit** and **Force Quit** never relaunch.
 
 ### Recommended weekly / volunteer workflow
 
@@ -319,6 +324,13 @@ Under **Setup > On Launch**, you can automate how SimpleAUHost opens for recurri
 2. **Engineer:** In **Setup > On Launch**, select **Specific** → `Venue Template.sahsession`, check **Open as template**, and check **Start in Perform** (and **Start automatically** if desired).
 3. **Operator:** Launch SimpleAUHost—the rig loads ready to go in **Perform**.
 4. **Operator:** Enter the week's setlist and song keys, then press `⌘S` to save an event copy (for example, `Sunday 2026-08-02.sahsession`). The master template stays untouched.
+
+### When something fails during a show
+
+- **Interface unplugged, or its settings changed:** The engine restarts on its own as soon as the interface is back, with the same settings. Until then the status shows what it is waiting for, and the stop button ends the attempts. A recording continues in a new take. Until then the record button shows **REC waiting…**, and a click ends the recording instead. SimpleAUHost never switches to another interface.
+- **A plugin stops responding:** Its track goes silent and the other tracks continue. If the plugin recovers, the track comes back.
+- **A plugin produces invalid audio:** The signal is muted before it reaches an output, and the plugin is reset.
+- **The app ends unexpectedly:** Unsaved changes are written about once a second. If the app did not relaunch itself, it offers to restore them the next time you open it. Changes in an open plugin editor are included once you close the editor.
 
 ### Unsaved changes & missing devices
 

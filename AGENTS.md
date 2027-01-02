@@ -7,6 +7,9 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
 - `make run` — builds and launches the app bundle.
 - `make bundle` — stages the built `.app` into `dist/SimpleAUHost.app`.
 - `make package` — zips the staged app into `dist/SimpleAUHost-Release.zip`.
+- `make test` — runs the unit tests and the engine verification.
+- `make soak` — verifies the engine in real time with a Release build (`SOAK_SECONDS`, default 20).
+- `make loopback` — verifies the engine on a real audio device (`LOOPBACK_DEVICE`, default BlackHole). Needs microphone access for the test app.
 - `make lint` — runs SwiftLint with `.swiftlint.yml` when SwiftLint is installed.
 - `make clean` — removes `build/` and `dist/`.
 - `xcodebuild -project SimpleAUHost.xcodeproj -scheme SimpleAUHost -configuration Debug build` — local debug build without using the Makefile.
@@ -34,7 +37,7 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
   - `xcodebuild test -project SimpleAUHost.xcodeproj -scheme SimpleAUHost -destination 'platform=macOS' -derivedDataPath build/ReviewDerivedData`
 - Single test example:
   - `xcodebuild test -project SimpleAUHost.xcodeproj -scheme SimpleAUHost -destination 'platform=macOS' -only-testing:SimpleAUHostTests/SessionStoreTests/testManagedSessionsOnlyListsSessionFiles`
-- Current unit coverage focuses on managed session listing and session-model compatibility. Add tests here for future persistence, migration, routing validation, Companion parsing, and ring-buffer changes.
+- `SimpleAUHostTests/Engine/` verifies what the app claims about buffers and delay by running the shipping engine on simulated hardware. See "Engine verification" in `DEVELOP.md`. Run it after every change to `SimpleAUHost/Audio/` or `TrackLatencyPlan.swift`, and extend it with every new claim.
 
 ## Project structure
 - `SimpleAUHostApp.swift` starts the SwiftUI app and opens `MultiTrackView`.
@@ -48,9 +51,13 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
 - `CompanionControl.swift` implements the local HTTP control server used by the multi-track tune workflow.
 - The realtime engine lives under `SimpleAUHost/Audio/`:
   - `AudioHostController.swift` provides shared device and Audio Unit catalog helpers used by the app.
-  - `MultiTrackAudioHostController.swift` implements the multi-track engine.
+  - `MultiTrackAudioHostController.swift` starts, stops and exposes the multi-track engine.
+  - `EngineRuntime.swift` handles the hardware callbacks of one run, `BufferedTrackWorkerShard.swift` and `RealtimeRenderPool.swift` render on other threads, and `EngineMonitor.swift` watches from outside.
+  - `AudioHardwareIO.swift` is the boundary to Core Audio that tests replace.
+- `TrackLatencyPlan.swift` is the only place that decides a track's delay. Engine and UI both read it.
+- `MultiTrackViewModel+Engine.swift` starts and stops the engine, `+Recovery.swift` restarts it after device problems, and `+CrashRecovery.swift` reopens the show after a crash.
 - `MultiTrackModels.swift` defines the persistent/configuration model for tracks, layouts, and latency classes.
-- `SimpleAUHost/Support/FloatRingBuffer.{h,c}` provides the lock-free C ring buffer and atomic counters used by both audio engines; the Swift code accesses it via `SimpleAUHost/Support/SimpleAUHost-Bridging-Header.h`.
+- `SimpleAUHost/Support/FloatRingBuffer.{h,c}` provides the lock-free C ring buffer and atomic counters used by the recorder and the engine; the Swift code accesses it via `SimpleAUHost/Support/SimpleAUHost-Bridging-Header.h`.
 
 ## Architecture notes
 - This app hosts Core Audio devices directly through **AUHAL** input/output units, not through `AVAudioEngine`.
@@ -64,13 +71,13 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
 - `MultiTrackAudioHostController` runs one shared hardware input/output pair and fans audio out to per-track runtimes.
 - Each enabled track becomes a private `TrackRuntime` instance that owns:
   - its own plugin chain instances,
-  - per-channel input and output ring buffers,
+  - a `TrackLatencyPlan` and, unless Realtime, an output timeline,
   - scratch buffers,
-  - its own dropout counters,
-  - optionally its own worker thread for non-realtime latency classes.
+  - its own dropout counters.
 - Track latency class changes execution strategy:
-  - `realtime`: process directly on the hardware callback cadence.
-  - `buffered` / `broadcast`: process on a background worker using larger internal blocks and output preroll.
+  - `realtime`: process within the hardware callback, with helper threads when one core would get tight.
+  - `buffered` / `broadcast`: process on shared background workers with a fixed delay.
+- **Delay is fixed and depends on settings only.** Never add a margin, adapt a buffer, or queue late audio. Late audio becomes a counted gap, is logged, and leads to a buffer recommendation for the user.
 - The multi-track input callback captures **all** hardware input channels into per-channel buffers, then each track runtime reads only the configured channel span.
 - Enabled tracks must use exclusive output channels. The view model validates output routing before the engine starts, so each track writes only to its configured hardware output span and no final-stage track summing is expected.
 - Stereo support in multi-track mode is per-track. Plugin compatibility for mono vs stereo tracks is checked when each track runtime creates its Audio Unit instance.
@@ -79,6 +86,6 @@ This file provides guidance to WARP (warp.dev) when working with code in this re
 
 ## Working on the project
 - Prefer changing the view models when adjusting validation, persistence, session state, Companion control behavior, or UI-derived configuration; prefer changing the controllers only for realtime audio behavior, device routing, or Audio Unit hosting.
-- Be careful with allocations, locks, and blocking work inside Core Audio callbacks. The existing design pushes buffered/non-realtime work onto worker threads and uses the C ring buffer to cross thread boundaries.
+- Be careful with allocations, locks, and blocking work inside Core Audio callbacks. The existing design pushes buffered/non-realtime work onto worker threads and uses `AudioTimeline` to cross thread boundaries.
 - For session and preset persistence work, prefer `ManagedSessionStore.swift` and the related `MultiTrackViewModel` entry points rather than adding ad hoc filesystem access in views.
 - If you need to modify Xcode project structure or build settings, inspect both `project.yml` and `SimpleAUHost.xcodeproj/project.pbxproj`. The presence of `project.yml` suggests the Xcode project may be generated rather than hand-maintained.

@@ -93,20 +93,6 @@ struct MultiTrackLatencyBufferSettings: Codable, Hashable {
             forKey: .broadcastPrerollMultiplier
         ) ?? DefaultBufferSizes.broadcastPrerollMultiplier
     }
-
-    func internalFrames(
-        for latencyClass: TrackLatencyClass,
-        hardwareBufferSize: Int
-    ) -> Int {
-        switch latencyClass {
-        case .realtime:
-            hardwareBufferSize
-        case .buffered:
-            max(hardwareBufferSize, bufferedFrames)
-        case .broadcast:
-            max(hardwareBufferSize, broadcastFrames)
-        }
-    }
 }
 
 enum TrackLatencyClass: String, CaseIterable, Codable, Identifiable {

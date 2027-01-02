@@ -21,6 +21,7 @@ struct ShowTabView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     statusSection
                     diagnosticsSection
+                    EngineEventList(log: viewModel.controller.eventLog)
                 }
                 .padding(StudioTheme.gutter)
             }
@@ -37,24 +38,29 @@ struct ShowTabView: View {
             VStack(alignment: .leading, spacing: 0) {
                 StudioReadout(
                     label: "Engine",
-                    value: viewModel.isRunning ? "Running" : "Stopped",
-                    tint: viewModel.isRunning ? StudioTheme.success : StudioTheme.strongText
+                    value: viewModel.isRunning ? "Running" : viewModel.isRecovering ? "Restarting" : "Stopped",
+                    tint: viewModel.isRunning ? StudioTheme.success : viewModel.isRecovering ? StudioTheme.warning : StudioTheme.strongText
                 )
                 StudioReadout(label: "Status", value: viewModel.statusMessage.trimmingCharacters(in: CharacterSet(charactersIn: ".")))
                 StudioReadout(label: "Tracks", value: "\(viewModel.tracks.filter(\.isEnabled).count) of \(viewModel.tracks.count) enabled")
 
-                if !issues.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(issues, id: \.self) { message in
-                            Label(message, systemImage: "exclamationmark.triangle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(StudioTheme.warning)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.top, 10)
+                warnings(issues)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func warnings(_ messages: [String]) -> some View {
+        if !messages.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(messages, id: \.self) { message in
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(StudioTheme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .padding(.top, 10)
         }
     }
 
@@ -86,12 +92,11 @@ struct ShowTabView: View {
                         tint: viewModel.audioDropoutCount > 0 ? StudioTheme.warning : StudioTheme.strongText
                     )
                     StudioReadout(label: "Dropped frames", value: "\(viewModel.droppedFrameCount)")
-                    StudioReadout(label: "Callbacks", value: viewModel.telemetrySummary)
-                    StudioReadout(label: "Ring", value: viewModel.ringTelemetrySummary)
-                    StudioReadout(label: "Workers", value: viewModel.workerTelemetrySummary)
-                    StudioReadout(label: "Realtime", value: viewModel.realtimeTelemetrySummary)
-                    StudioReadout(label: "Buffered", value: viewModel.bufferedTelemetrySummary)
-                    StudioReadout(label: "Broadcast", value: viewModel.broadcastTelemetrySummary)
+                    StudioReadout(label: "Callbacks", value: viewModel.engineTelemetry.callbacks)
+                    StudioReadout(label: "Realtime", value: viewModel.engineTelemetry.realtime)
+                    StudioReadout(label: "Buffered", value: viewModel.engineTelemetry.buffered)
+                    StudioReadout(label: "Broadcast", value: viewModel.engineTelemetry.broadcast)
+                    warnings(viewModel.engineTelemetry.recommendations)
                 }
             } else {
                 Text("Telemetry paused")
@@ -146,7 +151,7 @@ struct SavedShowsList: View {
             .frame(height: 28)
         }
         .buttonStyle(StudioRowButtonStyle(isSelected: isCurrent))
-        .disabled(viewModel.isRunning)
+        .disabled(viewModel.isSetupLocked)
         .help(viewModel.isRunning ? "Stop the engine to load a show" : "Load \(session.displayName)")
     }
 }

@@ -1,65 +1,38 @@
 import Foundation
 
 struct LatencyClassTelemetrySnapshot {
-    let trackCount: Int
-    let workerShardCount: Int
-    let peakTrackRenderDurationMicros: UInt64
-    let averageTrackRenderDurationMicros: UInt64
-    let peakShardRenderDurationMicros: UInt64
-    let averageShardRenderDurationMicros: UInt64
-    let peakShardUtilizationPercent: UInt64
-    let peakWorkerWakeupsPerSecond: UInt64
+    var trackCount = 0
+    var workerShardCount = 0
+    /// Delay on top of the hardware round trip, without plugin look-ahead.
+    var delayFrames = 0
+    /// Time available to render one block, and the most that was needed since the warm-up.
+    var renderWindowFrames = 0
+    var peakNeededFrames = 0
+    var peakTrackRenderDurationMicros: UInt64 = 0
+    var averageTrackRenderDurationMicros: UInt64 = 0
+    var peakShardRenderDurationMicros: UInt64 = 0
+    var averageShardRenderDurationMicros: UInt64 = 0
+    var peakShardUtilizationPercent: UInt64 = 0
+    var peakWorkerWakeupsPerSecond: UInt64 = 0
+    var recommendation: BufferRecommendation?
 
-    static let zero = LatencyClassTelemetrySnapshot(
-        trackCount: 0,
-        workerShardCount: 0,
-        peakTrackRenderDurationMicros: 0,
-        averageTrackRenderDurationMicros: 0,
-        peakShardRenderDurationMicros: 0,
-        averageShardRenderDurationMicros: 0,
-        peakShardUtilizationPercent: 0,
-        peakWorkerWakeupsPerSecond: 0
-    )
+    static let zero = LatencyClassTelemetrySnapshot()
 }
 
 struct AudioEngineTelemetrySnapshot {
-    let peakInputCallbackFrames: UInt64
-    let peakOutputCallbackFrames: UInt64
-    let peakEffectRenderFrames: UInt64
-    let peakInputRingOccupancyFrames: UInt64
-    let peakOutputRingOccupancyFrames: UInt64
-    let inputRingCapacityFrames: Int
-    let outputRingCapacityFrames: Int
-    let peakTrackRenderDurationMicros: UInt64
-    let averageTrackRenderDurationMicros: UInt64
-    let peakShardRenderDurationMicros: UInt64
-    let averageShardRenderDurationMicros: UInt64
-    let peakShardUtilizationPercent: UInt64
-    let peakWorkerWakeupsPerSecond: UInt64
-    let workerShardCount: Int
-    let realtime: LatencyClassTelemetrySnapshot
-    let buffered: LatencyClassTelemetrySnapshot
-    let broadcast: LatencyClassTelemetrySnapshot
+    var peakInputCallbackFrames: UInt64 = 0
+    var peakOutputCallbackFrames: UInt64 = 0
+    /// What the device actually uses, which may differ from the requested size.
+    var hardwareBufferFrames = 0
+    var realtimeHelperCount = 0
+    var sampleRate = 0.0
+    var realtime = LatencyClassTelemetrySnapshot.zero
+    var buffered = LatencyClassTelemetrySnapshot.zero
+    var broadcast = LatencyClassTelemetrySnapshot.zero
 
-    static let zero = AudioEngineTelemetrySnapshot(
-        peakInputCallbackFrames: 0,
-        peakOutputCallbackFrames: 0,
-        peakEffectRenderFrames: 0,
-        peakInputRingOccupancyFrames: 0,
-        peakOutputRingOccupancyFrames: 0,
-        inputRingCapacityFrames: 0,
-        outputRingCapacityFrames: 0,
-        peakTrackRenderDurationMicros: 0,
-        averageTrackRenderDurationMicros: 0,
-        peakShardRenderDurationMicros: 0,
-        averageShardRenderDurationMicros: 0,
-        peakShardUtilizationPercent: 0,
-        peakWorkerWakeupsPerSecond: 0,
-        workerShardCount: 0,
-        realtime: .zero,
-        buffered: .zero,
-        broadcast: .zero
-    )
+    static let zero = AudioEngineTelemetrySnapshot()
+
+    var classes: [LatencyClassTelemetrySnapshot] { [realtime, buffered, broadcast] }
 }
 
 struct TrackPluginLatencySnapshot: Hashable {

@@ -1,3 +1,4 @@
+import Accelerate
 @preconcurrency import AudioToolbox
 import CoreAudio
 import Foundation
@@ -11,19 +12,26 @@ extension MultiTrackAudioHostController {
             let onLiveMutation: @Sendable () -> Void
         }
 
+        /// Who may run this track's plugins. Every thread claims the track first, so a plugin is never
+        /// entered twice, even after a stuck worker has been replaced.
+        private enum RenderState {
+            static let idle: UInt64 = 0
+            static let queued: UInt64 = 1
+            static let rendering: UInt64 = 2
+            static let finished: UInt64 = 3
+        }
+
         let configuration: MultiTrackTrackConfiguration
-        let processingFrames: Int
+        let plan: TrackLatencyPlan
         let renderFrameCapacity: Int
-        let broadcastPrerollMultiplier: Int
         let sampleRate: Double
+        var processingFrames: Int { plan.blockFrames }
 
         var plugins: [PluginRuntime] = []
         var cachedWavesTuneStrengthParameterIDs: [UUID: (speed: AudioUnitParameterID, noteTransition: AudioUnitParameterID)] = [:]
         private var wetBufferList: UnsafeMutableAudioBufferListPointer?
-        private let realtimeInputRing1 = FloatRingBuffer()
-        private let realtimeInputRing2 = FloatRingBuffer()
-        private let bufferedOutputRing1 = FloatRingBuffer()
-        private let bufferedOutputRing2 = FloatRingBuffer()
+        /// Rendered audio of Buffered and Broadcast tracks, addressed by input position.
+        private let output: AudioTimeline?
         private var inputScratch1: UnsafeMutablePointer<Float>?
         private var inputScratch2: UnsafeMutablePointer<Float>?
         private var outputScratch1: UnsafeMutablePointer<Float>?
@@ -33,13 +41,31 @@ extension MultiTrackAudioHostController {
         private var currentInputSource1: UnsafeMutablePointer<Float>?
         private var currentInputSource2: UnsafeMutablePointer<Float>?
         private var currentInputFrameCount = 0
-        private var bufferedOutputPrimed = false
         private var renderSampleTime: Double = 0
+        /// Render thread only. Position that continues the audio the plugins saw last.
+        private var nextRenderPosition: Int?
+        /// Output frames that still carry look-ahead audio from before a skipped stretch.
+        private var staleFrames = 0
+        /// Latency of the whole chain as last reported. Plugins are never asked on a render thread.
+        private let cachedLatencyFrames = AtomicCounter()
         private let audioDropoutCounter = AtomicCounter()
         private let droppedFrameCounter = AtomicCounter()
-        private let peakInputRingOccupancyFrames = AtomicCounter()
-        private let peakOutputRingOccupancyFrames = AtomicCounter()
+        /// Blocks where a plugin returned an error and the track passed its input through.
+        let renderFailureCounter = AtomicCounter()
+        private let renderState = AtomicCounter()
+        /// Written before the state becomes `queued`, read by the thread that claims the track.
+        private var queuedPosition = 0
+        private var queuedFrames = 0
+        private var queuedMeasurementStart: UInt64?
+        private let peakCompletion = AtomicCounter()
+        /// Written by the rendering thread before the state becomes `finished`.
+        private var finishedStaleFrames = 0
+        /// Audio thread only. False when this callback's render could not be queued, so a late
+        /// result of an earlier callback is never played at the wrong time.
+        private var isCurrentRenderQueued = false
+        private let health = PluginHealth()
         private let renderTelemetry = RenderTelemetry()
+        private let lastRenderDuration = AtomicCounter()
         private let liveStateMutatedFlag = AtomicCounter()
         private var initialPluginStateDigests: [Data]?
         private let loudness: MomentaryLoudness?
@@ -57,20 +83,21 @@ extension MultiTrackAudioHostController {
         init(
             configuration: MultiTrackTrackConfiguration,
             plugins: [(MultiTrackTrackConfiguration.PluginInsert, AudioUnitPluginInfo)],
+            plan: TrackLatencyPlan,
             sampleRate: Double,
-            hardwareBufferSize: Int,
-            internalBufferFrames: Int,
-            broadcastPrerollMultiplier: Int,
-            maximumRenderFrames: Int
+            maximumCallbackFrames: Int
         ) throws {
             self.configuration = configuration
             self.sampleRate = sampleRate
+            self.plan = plan
             loudness = configuration.latencyClass == .broadcast ? MomentaryLoudness(sampleRate: sampleRate) : nil
-            self.processingFrames = configuration.latencyClass == .realtime
-                ? hardwareBufferSize
-                : max(hardwareBufferSize, internalBufferFrames)
-            self.renderFrameCapacity = max(self.processingFrames, maximumRenderFrames)
-            self.broadcastPrerollMultiplier = max(1, broadcastPrerollMultiplier)
+            let isRealtime = configuration.latencyClass == .realtime
+            renderFrameCapacity = isRealtime ? max(plan.blockFrames, maximumCallbackFrames) : plan.blockFrames
+            // Holds the delay, one block being written and the longest hardware callback, twice over.
+            output = isRealtime ? nil : AudioTimeline(
+                channelCount: configuration.channelCount,
+                minimumCapacity: 4 * (plan.delayFrames + plan.blockFrames + maximumCallbackFrames)
+            )
             let initialTrimGain = MultiTrackTrackConfiguration.linearGain(forDecibels: configuration.inputTrimDB)
             let initialMuteGain: Float = configuration.isMuted ? 0.0 : 1.0
             self.targetInputTrimGain = AtomicFloat(initialTrimGain)
@@ -78,7 +105,7 @@ extension MultiTrackAudioHostController {
             self.inputTrimSmoother = RealtimeGainSmoother(initialGain: initialTrimGain, sampleRate: sampleRate)
             self.muteSmoother = RealtimeGainSmoother(initialGain: initialMuteGain, sampleRate: sampleRate)
 
-            try prepareBuffers(hardwareBufferSize: hardwareBufferSize)
+            prepareBuffers()
 
             for (insert, plugin) in plugins {
                 let unit = try Self.createEffectUnit(
@@ -99,6 +126,7 @@ extension MultiTrackAudioHostController {
             }
 
             try applySerializedPluginStates()
+            pluginLatencyFrames()
         }
 
         deinit {
@@ -123,18 +151,14 @@ extension MultiTrackAudioHostController {
             droppedFrameCounter.load()
         }
 
+        @discardableResult
         func pluginLatencyFrames() -> Int {
-            plugins.reduce(0) { total, pluginRuntime in
+            guard !isUnresponsive else { return Int(cachedLatencyFrames.load()) }
+            let frames = plugins.reduce(0) { total, pluginRuntime in
                 total + Self.latencyFrames(for: pluginRuntime.unit, sampleRate: sampleRate)
             }
-        }
-
-        func peakInputRingOccupancy() -> UInt64 {
-            peakInputRingOccupancyFrames.load()
-        }
-
-        func peakOutputRingOccupancy() -> UInt64 {
-            peakOutputRingOccupancyFrames.load()
+            cachedLatencyFrames.store(UInt64(frames))
+            return frames
         }
 
         func peakRenderDurationMicros() -> UInt64 {
@@ -157,6 +181,12 @@ extension MultiTrackAudioHostController {
             targetMuteGain.store(isMuted ? 0.0 : 1.0)
         }
 
+        /// Only before audio runs. Without a fade, so a muted microphone is never heard.
+        func startMuted(_ isMuted: Bool) {
+            setMuted(isMuted)
+            muteSmoother = RealtimeGainSmoother(initialGain: isMuted ? 0 : 1, sampleRate: sampleRate)
+        }
+
         func clearClipLatch() {
             inputClipLatched.reset()
             outputClipLatched.reset()
@@ -177,31 +207,9 @@ extension MultiTrackAudioHostController {
             )
         }
 
-        func hasBufferedOutput(frames: Int) -> Bool {
-            guard configuration.latencyClass != .realtime else { return false }
-            let requestedFrames = bufferedOutputPrimed
-                ? UInt32(frames)
-                : bufferedOutputPrerollFrames(stagingFrames: frames)
-            let available1 = bufferedOutputRing1.availableRead()
-            let available2 = configuration.channelCount == 1 ? available1 : bufferedOutputRing2.availableRead()
-            return available1 >= requestedFrames && available2 >= requestedFrames
-        }
-
-        func canAcceptBufferedInput(frames: Int) -> Bool {
-            guard configuration.latencyClass != .realtime else { return false }
-            let requestedFrames = UInt32(frames)
-            let available1 = bufferedOutputRing1.availableWrite()
-            let available2 = configuration.channelCount == 1 ? available1 : bufferedOutputRing2.availableWrite()
-            return available1 >= requestedFrames && available2 >= requestedFrames
-        }
-
-        func resetDropoutCounters() {
-            audioDropoutCounter.reset()
-            droppedFrameCounter.reset()
-        }
-
         func resetTelemetry() {
             renderTelemetry.reset()
+            peakCompletion.reset()
         }
 
         var isRealtime: Bool {
@@ -232,14 +240,6 @@ extension MultiTrackAudioHostController {
             }
         }
 
-        var outputRingCapacityFrames: Int {
-            if configuration.latencyClass == .realtime {
-                max(Int(realtimeInputRing1.capacity), Int(realtimeInputRing2.capacity))
-            } else {
-                max(Int(bufferedOutputRing1.capacity), Int(bufferedOutputRing2.capacity))
-            }
-        }
-
         func estimatedLoadWeight() -> Int {
             let channelWeight = configuration.channelCount
             let pluginWeight = max(1, plugins.count * 4)
@@ -247,129 +247,183 @@ extension MultiTrackAudioHostController {
             return channelWeight * pluginWeight * latencyWeight
         }
 
-        func enqueueRealtimeInput(
-            source1: UnsafePointer<Float>,
-            source2: UnsafePointer<Float>?,
-            frameCount: UInt32
-        ) {
-            guard configuration.latencyClass == .realtime else { return }
-            if configuration.channelCount == 2 {
-                guard let source2 else {
-                    recordDroppedFrames(frameCount)
-                    return
-                }
-                // Reserve a common frame count across both channels so stereo
-                // rings stay sample-aligned when near capacity.
-                let writableFrames = min(
-                    frameCount,
-                    min(realtimeInputRing1.availableWrite(), realtimeInputRing2.availableWrite())
-                )
-                if writableFrames > 0 {
-                    let result1 = realtimeInputRing1.writeWithOccupancy(from: source1, count: writableFrames)
-                    let result2 = realtimeInputRing2.writeWithOccupancy(from: source2, count: writableFrames)
-                    peakInputRingOccupancyFrames.storeMax(UInt64(max(result1.availableRead, result2.availableRead)))
-                }
-                if writableFrames < frameCount {
-                    recordDroppedFrames(frameCount - writableFrames)
-                }
-                return
-            }
+        // MARK: Realtime rendering
 
-            let result1 = realtimeInputRing1.writeWithOccupancy(from: source1, count: frameCount)
-            peakInputRingOccupancyFrames.storeMax(UInt64(result1.availableRead))
-            if result1.written < frameCount {
-                recordDroppedFrames(frameCount - result1.written)
-            }
+        /// Marks the track as ready to render. Does nothing while an earlier render is still running.
+        /// `measuredFrom` is when the callback began, or nil if this one should not count.
+        func queueRealtimeRender(position: Int, frameCount: Int, measuredFrom start: UInt64?) {
+            isCurrentRenderQueued = renderState.load() != RenderState.rendering
+            guard isCurrentRenderQueued else { return }
+            queuedPosition = position
+            queuedFrames = frameCount
+            queuedMeasurementStart = start
+            renderState.store(RenderState.queued)
         }
 
-        func mixRealtimeOutput(into outputBuffers: UnsafeMutableAudioBufferListPointer, hardwareFrames: Int) {
-            guard configuration.isEnabled, configuration.latencyClass == .realtime else { return }
+        /// Renders the queued callback on the calling thread unless another thread claimed it first.
+        func renderQueuedRealtime(from input: AudioTimeline, onAudioThread: Bool) {
+            guard renderState.compareExchange(expected: RenderState.queued, desired: RenderState.rendering) else { return }
+            guard let inputScratch1 else { return renderState.store(RenderState.idle) }
             let renderStart = currentUptimeNanoseconds()
-            renderRealtime(frames: hardwareFrames)
-            recordRenderDuration(currentUptimeNanoseconds() - renderStart)
-
-            let outputChannelOffset = configuration.outputStartChannel - 1
-            guard outputChannelOffset >= 0, outputChannelOffset < outputBuffers.count else { return }
-            if let destination = outputBuffers[outputChannelOffset].mData?.assumingMemoryBound(to: Float.self),
-               let source = outputScratch1 {
-                destination.update(from: source, count: hardwareFrames)
+            health.isOnAudioThread = onAudioThread
+            readInput(from: input, channel: inputStartChannelOffset, into: inputScratch1)
+            if configuration.channelCount == 2, let inputScratch2 {
+                readInput(from: input, channel: inputStartChannelOffset + 1, into: inputScratch2)
             }
-
-            if configuration.channelCount == 2,
-               outputChannelOffset + 1 < outputBuffers.count,
-               let destination = outputBuffers[outputChannelOffset + 1].mData?.assumingMemoryBound(to: Float.self),
-               let source = outputScratch2 {
-                destination.update(from: source, count: hardwareFrames)
+            beginRendering(at: queuedPosition, frameCount: queuedFrames)
+            let didRenderCleanly = render(frameCount: queuedFrames, input1: inputScratch1, input2: inputScratch2)
+            finishedStaleFrames = takeStaleFrames(of: queuedFrames, wasProcessed: didRenderCleanly)
+            if let outputScratch1 { clearAudioBuffer(outputScratch1, frameCount: finishedStaleFrames) }
+            if let outputScratch2 { clearAudioBuffer(outputScratch2, frameCount: finishedStaleFrames) }
+            if !health.endStall() {
+                let now = currentUptimeNanoseconds()
+                recordRenderDuration(now - renderStart)
+                if let queuedMeasurementStart { peakCompletion.storeMax(now - queuedMeasurementStart) }
             }
-
-            applyOutputMuteAndMeter(into: outputBuffers, frameCount: hardwareFrames)
+            renderState.store(RenderState.finished)
         }
 
-        func renderBufferedOutput(
+        private func readInput(from input: AudioTimeline, channel: Int, into destination: UnsafeMutablePointer<Float>) {
+            let received = input.read(into: destination, channel: channel, at: queuedPosition, count: queuedFrames)
+            clearAudioBuffer(destination + received, frameCount: queuedFrames - received)
+        }
+
+        /// Call before every render. A plugin with look-ahead returns audio from its last calls first.
+        /// After a skipped stretch that audio is too late by now.
+        private func beginRendering(at position: Int, frameCount: Int) {
+            if let nextRenderPosition, nextRenderPosition != position {
+                staleFrames = Int(cachedLatencyFrames.load())
+                // Plugins see time pass, but never go backwards.
+                renderSampleTime += Double(max(0, position - nextRenderPosition))
+            }
+            nextRenderPosition = position + frameCount
+        }
+
+        /// How many frames at the start of this render must stay silent because they are too late.
+        /// Unprocessed input after a plugin error never is.
+        private func takeStaleFrames(of frameCount: Int, wasProcessed: Bool) -> Int {
+            let stale = wasProcessed ? min(staleFrames, frameCount) : 0
+            staleFrames -= stale
+            return stale
+        }
+
+        /// True once the audio thread has nothing left to wait for.
+        var isRealtimeRenderSettled: Bool { !isCurrentRenderQueued || renderState.load() == RenderState.finished }
+
+        /// Writes the finished callback to the hardware buffers. A late track stays silent.
+        func deliverRealtimeOutput(into buffers: UnsafeMutableAudioBufferListPointer, frameCount: Int) {
+            if isCurrentRenderQueued, renderState.compareExchange(expected: RenderState.finished, desired: RenderState.idle) {
+                if let destination = outputPointer(0, in: buffers), let outputScratch1 {
+                    destination.update(from: outputScratch1, count: frameCount)
+                }
+                if let destination = outputPointer(1, in: buffers), let outputScratch2 {
+                    destination.update(from: outputScratch2, count: frameCount)
+                }
+                recordDroppedFrames(finishedStaleFrames)
+            } else {
+                // Nobody claimed it in time, and by the next callback it would be too late.
+                _ = renderState.compareExchange(expected: RenderState.queued, desired: RenderState.idle)
+                recordDroppedFrames(frameCount)
+            }
+            applyOutputMuteAndMeter(into: buffers, frameCount: frameCount)
+        }
+
+        // MARK: Worker rendering
+
+        /// Renders one block. Its output becomes audible exactly `plan.delayFrames` after its input.
+        func renderBlock(
+            at position: Int,
             input1: UnsafeMutablePointer<Float>,
             input2: UnsafeMutablePointer<Float>?
         ) {
-            guard configuration.isEnabled, configuration.latencyClass != .realtime else { return }
+            guard let output,
+                  renderState.compareExchange(expected: RenderState.idle, desired: RenderState.rendering) else { return }
+            defer { renderState.store(RenderState.idle) }
             let renderStart = currentUptimeNanoseconds()
+            beginRendering(at: position, frameCount: plan.blockFrames)
             let didRenderCleanly = render(
-                frameCount: processingFrames,
+                frameCount: plan.blockFrames,
                 input1: input1,
                 input2: configuration.channelCount == 2 ? input2 : nil
             )
-            recordRenderDuration(
-                currentUptimeNanoseconds() - renderStart,
-                includeInSteadyState: didRenderCleanly
-            )
-
-            guard let outputScratch1 else { return }
-            let frames = UInt32(processingFrames)
-            let result1 = bufferedOutputRing1.writeWithOccupancy(from: outputScratch1, count: frames)
-            var peakOccupancy = result1.availableRead
-            var droppedFrames = frames - result1.written
+            guard !health.endStall(), let outputScratch1 else { return }
+            recordRenderDuration(currentUptimeNanoseconds() - renderStart, includeInSteadyState: didRenderCleanly)
+            let stale = takeStaleFrames(of: plan.blockFrames, wasProcessed: didRenderCleanly)
+            output.write(outputScratch1, channel: 0, at: position, count: plan.blockFrames)
             if configuration.channelCount == 2, let outputScratch2 {
-                let result2 = bufferedOutputRing2.writeWithOccupancy(from: outputScratch2, count: frames)
-                peakOccupancy = max(peakOccupancy, result2.availableRead)
-                droppedFrames = max(droppedFrames, frames - result2.written)
+                output.write(outputScratch2, channel: 1, at: position, count: plan.blockFrames)
             }
-            peakOutputRingOccupancyFrames.storeMax(UInt64(peakOccupancy))
-            if droppedFrames > 0 {
-                recordDroppedFrames(droppedFrames)
+            if position == output.end {
+                // Follows a plugin error. The blocks before this one still have to play.
+                for channel in 0..<configuration.channelCount { output.clear(channel: channel, at: position, count: stale) }
+                output.publish(from: position, count: plan.blockFrames)
+                recordDroppedFrames(stale)
+            } else if stale < plan.blockFrames {
+                // Follows a gap. Unpublished frames count as part of it when their time comes.
+                output.publish(from: position + stale, count: plan.blockFrames - stale)
             }
         }
 
-        func stageBufferedOutput(
-            destination1: UnsafeMutablePointer<Float>,
-            destination2: UnsafeMutablePointer<Float>?,
-            frames: Int
+        /// Writes the audio that belongs to this moment. `position` is what Realtime tracks play now.
+        func deliverBufferedOutput(
+            into buffers: UnsafeMutableAudioBufferListPointer, position: Int, frameCount: Int, capturedFrames: Int
         ) {
-            guard configuration.isEnabled, configuration.latencyClass != .realtime else { return }
-            drainBufferedOutput(frames: frames, destination1: destination1, destination2: destination2)
+            guard let output else { return }
+            let start = position - plan.delayFrames
+            // Nothing was captured yet for the first `delayFrames`.
+            let leadIn = min(frameCount, max(0, -start))
+            let wanted = frameCount - leadIn
+            if wanted > 0 {
+                var received = wanted
+                for channel in 0..<configuration.channelCount {
+                    guard let destination = outputPointer(channel, in: buffers) else { continue }
+                    let count = output.read(into: destination + leadIn, channel: channel, at: start + leadIn, count: wanted)
+                    received = min(received, count)
+                }
+                // The worker may publish between the two reads. Half a stereo signal is worse than none.
+                for channel in 0..<configuration.channelCount {
+                    guard let destination = outputPointer(channel, in: buffers) else { continue }
+                    clearAudioBuffer(destination + leadIn + received, frameCount: wanted - received)
+                }
+                // Input that never came is the device's gap, not this track's.
+                let uncaptured = max(0, start + frameCount - capturedFrames)
+                recordDroppedFrames(wanted - received - uncaptured)
+            }
+            applyOutputMuteAndMeter(into: buffers, frameCount: frameCount)
         }
 
-        private func prepareBuffers(hardwareBufferSize: Int) throws {
-            let ringCapacity = UInt32(max(processingFrames * 32, 4096))
+        private func outputPointer(_ channel: Int, in buffers: UnsafeMutableAudioBufferListPointer) -> UnsafeMutablePointer<Float>? {
+            let index = configuration.outputStartChannel - 1 + channel
+            guard channel < configuration.channelCount, index >= 0, index < buffers.count else { return nil }
+            return buffers[index].mData?.assumingMemoryBound(to: Float.self)
+        }
 
-            if configuration.latencyClass == .realtime {
-                let inputRingCapacity = UInt32(max(renderFrameCapacity * 32, 4096))
-                guard realtimeInputRing1.initialize(minimumCapacity: inputRingCapacity) else {
-                    throw AudioHostError("Failed to allocate multi-track realtime input buffer.")
-                }
-                if configuration.channelCount == 2 {
-                    guard realtimeInputRing2.initialize(minimumCapacity: inputRingCapacity) else {
-                        throw AudioHostError("Failed to allocate stereo realtime input buffer.")
-                    }
-                }
-            } else {
-                guard bufferedOutputRing1.initialize(minimumCapacity: ringCapacity) else {
-                    throw AudioHostError("Failed to allocate multi-track output buffer.")
-                }
-                if configuration.channelCount == 2 {
-                    guard bufferedOutputRing2.initialize(minimumCapacity: ringCapacity) else {
-                        throw AudioHostError("Failed to allocate stereo output buffer.")
-                    }
-                }
-            }
+        // MARK: Plugin health
 
+        var isStalled: Bool { health.isStalled }
+        /// Check before asking a plugin for anything. One that hangs may hold a lock, and then the
+        /// caller, often the main thread, would hang with it.
+        var isUnresponsive: Bool { health.isUnresponsive }
+
+        func requireResponsive() throws {
+            if isUnresponsive { throw AudioHostError("A plugin on \(configuration.name) is not responding.") }
+        }
+
+        /// The plugin that has been rendering for longer than `limit`, if any.
+        func stuckPlugin(after limit: Duration) -> (name: String, isOnAudioThread: Bool)? {
+            guard !isStalled, let index = health.pluginRendering(forLongerThan: limit), plugins.indices.contains(index) else { return nil }
+            return (plugins[index].plugin.name, health.isOnAudioThread)
+        }
+
+        /// Gives up on the running render. The track stays silent until its plugin returns.
+        func markStalled() { health.markStalled() }
+
+        /// Names of plugins that produced NaN or infinite samples since the last call.
+        func consumeInvalidOutputPlugins() -> [String] {
+            health.consumeInvalidPlugins(count: plugins.count).map { plugins[$0].plugin.name }
+        }
+
+        private func prepareBuffers() {
             inputScratch1 = UnsafeMutablePointer<Float>.allocate(capacity: renderFrameCapacity)
             outputScratch1 = UnsafeMutablePointer<Float>.allocate(capacity: renderFrameCapacity)
             intermediateScratch1 = UnsafeMutablePointer<Float>.allocate(capacity: renderFrameCapacity)
@@ -394,119 +448,6 @@ extension MultiTrackAudioHostController {
             }
         }
 
-        private func renderRealtime(frames: Int) {
-            guard let inputScratch1, let outputScratch1 else { return }
-
-            let requestedFrames = UInt32(frames)
-            if configuration.channelCount == 2, let inputScratch2 {
-                // Read a common frame count across both channels so stereo rings
-                // stay phase-aligned even if the output callback runs mid-write.
-                let commonAvailable = min(realtimeInputRing1.availableRead(), realtimeInputRing2.availableRead())
-                let readableFrames = min(requestedFrames, commonAvailable)
-                let receivedFrames1 = readableFrames > 0 ? realtimeInputRing1.read(into: inputScratch1, count: readableFrames) : 0
-                let receivedFrames2 = readableFrames > 0 ? realtimeInputRing2.read(into: inputScratch2, count: readableFrames) : 0
-                let droppedFrames = max(requestedFrames - receivedFrames1, requestedFrames - receivedFrames2)
-                if Int(receivedFrames1) < frames {
-                    inputScratch1.advanced(by: Int(receivedFrames1)).update(repeating: 0, count: frames - Int(receivedFrames1))
-                }
-                if Int(receivedFrames2) < frames {
-                    inputScratch2.advanced(by: Int(receivedFrames2)).update(repeating: 0, count: frames - Int(receivedFrames2))
-                }
-                if droppedFrames > 0 {
-                    recordDroppedFrames(droppedFrames)
-                }
-            } else {
-                let receivedFrames1 = realtimeInputRing1.read(into: inputScratch1, count: requestedFrames)
-                if Int(receivedFrames1) < frames {
-                    inputScratch1.advanced(by: Int(receivedFrames1)).update(repeating: 0, count: frames - Int(receivedFrames1))
-                    recordDroppedFrames(requestedFrames - receivedFrames1)
-                }
-            }
-
-            _ = render(
-                frameCount: frames,
-                input1: inputScratch1,
-                input2: configuration.channelCount == 2 ? inputScratch2 : nil
-            )
-
-            if configuration.channelCount == 1 {
-                outputScratch1.advanced(by: frames).update(repeating: 0, count: max(0, processingFrames - frames))
-            }
-        }
-
-        private func drainBufferedOutput(
-            frames: Int,
-            destination1: UnsafeMutablePointer<Float>,
-            destination2: UnsafeMutablePointer<Float>?
-        ) {
-            let prerollFrames = bufferedOutputPrerollFrames(stagingFrames: frames)
-            let availableFrames1 = bufferedOutputRing1.availableRead()
-            let availableFrames2 = configuration.channelCount == 1
-                ? availableFrames1
-                : bufferedOutputRing2.availableRead()
-            let availableFrames = min(availableFrames1, availableFrames2)
-
-            if !bufferedOutputPrimed {
-                guard availableFrames1 >= prerollFrames, availableFrames2 >= prerollFrames else {
-                    fillBufferedDestinationWithSilence(
-                        frames: frames,
-                        destination1: destination1,
-                        destination2: destination2
-                    )
-                    return
-                }
-                bufferedOutputPrimed = true
-            }
-            let requestedFrames = UInt32(frames)
-            guard availableFrames >= requestedFrames else {
-                bufferedOutputPrimed = false
-                fillBufferedDestinationWithSilence(
-                    frames: frames,
-                    destination1: destination1,
-                    destination2: destination2
-                )
-                recordDroppedFrames(requestedFrames - availableFrames)
-                return
-            }
-
-            let receivedFrames1 = bufferedOutputRing1.read(into: destination1, count: requestedFrames)
-            var droppedFrames = requestedFrames - receivedFrames1
-            if Int(receivedFrames1) < frames {
-                destination1.advanced(by: Int(receivedFrames1)).update(repeating: 0, count: frames - Int(receivedFrames1))
-            }
-
-            if configuration.channelCount == 2, let destination2 {
-                let receivedFrames2 = bufferedOutputRing2.read(into: destination2, count: requestedFrames)
-                droppedFrames = max(droppedFrames, requestedFrames - receivedFrames2)
-                if Int(receivedFrames2) < frames {
-                    destination2.advanced(by: Int(receivedFrames2)).update(repeating: 0, count: frames - Int(receivedFrames2))
-                }
-            }
-
-            if droppedFrames > 0 {
-                bufferedOutputPrimed = false
-                recordDroppedFrames(droppedFrames)
-            }
-        }
-
-        private func bufferedOutputPrerollFrames(stagingFrames: Int) -> UInt32 {
-            let processingPrerollFrames = configuration.latencyClass == .broadcast
-                ? processingFrames * broadcastPrerollMultiplier
-                : processingFrames
-            return UInt32(max(processingPrerollFrames, stagingFrames * 2))
-        }
-
-        private func fillBufferedDestinationWithSilence(
-            frames: Int,
-            destination1: UnsafeMutablePointer<Float>,
-            destination2: UnsafeMutablePointer<Float>?
-        ) {
-            clearAudioBuffer(destination1, frameCount: frames)
-            if let destination2 {
-                clearAudioBuffer(destination2, frameCount: frames)
-            }
-        }
-
         @discardableResult
         private func render(
             frameCount: Int,
@@ -516,6 +457,9 @@ extension MultiTrackAudioHostController {
             guard let outputScratch1 else { return false }
 
             let originalInput2 = configuration.channelCount == 2 ? input2 : nil
+            // Keep an invalid sample from the device out of every plugin's internal state.
+            Self.silenceIfInvalid(input1, frameCount: frameCount)
+            if let originalInput2 { Self.silenceIfInvalid(originalInput2, frameCount: frameCount) }
             let (trimmedInput1, trimmedInput2) = applyInputTrimAndMeter(
                 frameCount: frameCount,
                 input1: input1,
@@ -556,6 +500,7 @@ extension MultiTrackAudioHostController {
                 timeStamp.mSampleTime = renderSampleTime
                 timeStamp.mFlags = AudioTimeStampFlags(rawValue: 1 << 0)
 
+                health.beginRendering(plugin: index)
                 let status = AudioUnitRender(
                     plugin.unit,
                     &renderFlags,
@@ -564,18 +509,35 @@ extension MultiTrackAudioHostController {
                     UInt32(frameCount),
                     wetBufferList!.unsafeMutablePointer
                 )
+                health.endRendering()
 
                 if status != noErr {
                     currentInputSource1 = nil
                     currentInputSource2 = nil
                     currentInputFrameCount = 0
                     renderSampleTime += Double(frameCount)
-                    recordDroppedFrames(UInt32(frameCount))
+                    renderFailureCounter.increment()
+                    // The plugins after this one missed the block, so their look-ahead audio is old now.
+                    staleFrames = Int(cachedLatencyFrames.load())
                     outputScratch1.update(from: trimmedInput1, count: frameCount)
                     if configuration.channelCount == 2, let trimmedInput2, let outputScratch2 {
                         outputScratch2.update(from: trimmedInput2, count: frameCount)
                     }
                     return false
+                }
+
+                adoptPluginBuffers(destination1, destination2, frameCount: frameCount)
+                let isFirstValid = Self.silenceIfInvalid(destination1, frameCount: frameCount)
+                let isSecondValid = destination2.map { Self.silenceIfInvalid($0, frameCount: frameCount) } ?? true
+                if !isFirstValid || !isSecondValid {
+                    // Filters that once held NaN usually stay broken, so clear the plugin's state too.
+                    if let destination2 { clearAudioBuffer(destination2, frameCount: frameCount) }
+                    clearAudioBuffer(destination1, frameCount: frameCount)
+                    if health.noteInvalidOutput(plugin: index) {
+                        health.beginRendering(plugin: index)
+                        AudioUnitReset(plugin.unit, kAudioUnitScope_Global, 0)
+                        health.endRendering()
+                    }
                 }
 
                 if index < plugins.count - 1 {
@@ -605,6 +567,32 @@ extension MultiTrackAudioHostController {
             }
             renderSampleTime += Double(frameCount)
             return true
+        }
+
+        /// A plugin may return its own buffers instead of filling the ones it was given.
+        private func adoptPluginBuffers(
+            _ destination1: UnsafeMutablePointer<Float>,
+            _ destination2: UnsafeMutablePointer<Float>?,
+            frameCount: Int
+        ) {
+            guard let wetBufferList else { return }
+            if let data = wetBufferList[0].mData?.assumingMemoryBound(to: Float.self), data != destination1 {
+                destination1.update(from: data, count: frameCount)
+            }
+            if let destination2, wetBufferList.count > 1,
+               let data = wetBufferList[1].mData?.assumingMemoryBound(to: Float.self), data != destination2 {
+                destination2.update(from: data, count: frameCount)
+            }
+        }
+
+        /// Clears the buffer and returns false if it holds NaN, infinity or an absurdly large value.
+        @discardableResult
+        private static func silenceIfInvalid(_ buffer: UnsafeMutablePointer<Float>, frameCount: Int) -> Bool {
+            var sum: Float = 0
+            vDSP_svemg(buffer, 1, &sum, vDSP_Length(frameCount))
+            if sum.isFinite { return true }
+            clearAudioBuffer(buffer, frameCount: frameCount)
+            return false
         }
 
         private func applyInputTrimAndMeter(
@@ -780,29 +768,32 @@ extension MultiTrackAudioHostController {
             return peak
         }
 
-        private func recordDroppedFrames(_ frameCount: UInt32) {
+        private func recordDroppedFrames(_ frameCount: Int) {
             guard frameCount > 0 else { return }
             audioDropoutCounter.increment()
             droppedFrameCounter.add(UInt64(frameCount))
         }
 
+        /// Longest time from the start of a hardware callback until this track was done, even if too late.
+        var peakCompletionNanoseconds: UInt64 { peakCompletion.load() }
+
+        var lastRenderNanoseconds: UInt64 { lastRenderDuration.load() }
+
         private func recordRenderDuration(_ nanoseconds: UInt64, includeInSteadyState: Bool = true) {
+            lastRenderDuration.store(nanoseconds)
             renderTelemetry.record(
                 durationNanoseconds: nanoseconds,
                 includeInSteadyState: includeInSteadyState
             )
         }
 
+        /// Leaves out plugins that cannot be read now. What the show already knows about them is newer
+        /// than the state this run started with.
         func serializedPluginStates() -> [UUID: Data] {
+            guard !isUnresponsive else { return [:] }
             var states: [UUID: Data] = [:]
-            for insert in configuration.plugins {
-                if let plugin = plugins.first(where: { $0.insert.id == insert.id }),
-                   let data = serializedPluginState(for: plugin.unit) {
-                    states[insert.id] = data
-                } else if let data = insert.pluginStateData {
-                    states[insert.id] = data
-                }
-            }
+            for plugin in plugins { states[plugin.insert.id] = serializedPluginState(for: plugin.unit) }
+            pluginLatencyFrames()
             return states
         }
 
@@ -821,6 +812,10 @@ extension MultiTrackAudioHostController {
                 guard let stateData = statesByInsertID[plugin.insert.id] else {
                     continue
                 }
+                guard !isUnresponsive else {
+                    failures[plugin.insert.id] = plugin.plugin.name
+                    continue
+                }
 
                 markLiveStateMutated()
                 do {
@@ -830,6 +825,8 @@ extension MultiTrackAudioHostController {
                 }
             }
 
+            // Another preset may need another look-ahead.
+            pluginLatencyFrames()
             return failures
         }
 
@@ -1124,7 +1121,7 @@ extension MultiTrackAudioHostController.TrackRuntime {
     /// nanoseconds when every plugin's live state could be verified and stayed
     /// unmutated throughout the run.
     func capturedSteadyStateLoadMeasurement() -> (signature: LoadSignature, averageNanos: UInt64)? {
-        guard liveStateMutatedFlag.load() == 0,
+        guard !isUnresponsive, liveStateMutatedFlag.load() == 0,
               let initialPluginStateDigests,
               let finalDigests = currentLivePluginStateDigests(),
               finalDigests == initialPluginStateDigests,

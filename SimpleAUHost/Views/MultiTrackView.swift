@@ -43,10 +43,13 @@ struct MultiTrackView: View {
         .preferredColorScheme(.dark)
         .task {
             selectedTab = viewModel.launchesIntoPerformViewOnStartup ? .perform : .rack
-            await viewModel.loadAsync()
-            await viewModel.applyStartupSessionPreferenceIfNeededAsync()
-            viewModel.applyStartupEnginePreferenceIfNeeded()
+            viewModel.checkLastExit()
             configureCloseHandling()
+            await viewModel.loadAsync()
+            if !viewModel.resumeAfterCrash() {
+                await viewModel.applyStartupSessionPreferenceIfNeededAsync()
+                viewModel.applyStartupEnginePreferenceIfNeeded()
+            }
             updateTelemetryPublishing()
         }
         .onChange(of: selectedTab) { _, _ in
@@ -124,6 +127,7 @@ struct MultiTrackView: View {
             Text(alert.message)
         }
         .modifier(EngineStartFailureAlertModifier(viewModel: viewModel))
+        .modifier(RecoveredSessionAlertModifier(viewModel: viewModel))
     }
 
     // MARK: Top bar
@@ -189,14 +193,14 @@ struct MultiTrackView: View {
             }
             .help("New Show (⌘N)")
             .keyboardShortcut("n", modifiers: .command)
-            .disabled(viewModel.isRunning)
+            .disabled(viewModel.isSetupLocked)
 
             Button(action: openSessionPanel) {
                 Image(systemName: "folder")
             }
             .help("Open Show… (⌘O)")
             .keyboardShortcut("o", modifiers: .command)
-            .disabled(viewModel.isRunning)
+            .disabled(viewModel.isSetupLocked)
 
             Button(action: saveCurrentSession) {
                 Image(systemName: "square.and.arrow.down")
@@ -260,30 +264,34 @@ struct MultiTrackView: View {
     }
 
     private var engineStatusColor: Color {
+        if viewModel.isRecovering { return StudioTheme.warning }
         if viewModel.isRunning {
             return viewModel.audioDropoutCount > 0 ? StudioTheme.warning : StudioTheme.success
         }
         return StudioTheme.mutedText
     }
 
+    /// Also true while the app brings the audio back, so the operator can stop that.
+    private var isEngineOn: Bool { viewModel.isRunning || viewModel.isRecovering }
+
     private var startStopButton: some View {
         Button {
             viewModel.toggleStartStop()
         } label: {
-            Image(systemName: viewModel.isRunning ? "stop.fill" : "play.fill")
+            Image(systemName: isEngineOn ? "stop.fill" : "play.fill")
                 .font(.system(size: 11, weight: .bold))
                 .frame(width: 30, height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: StudioTheme.radius, style: .continuous)
-                        .fill(viewModel.isRunning ? StudioTheme.danger.opacity(0.18) : StudioTheme.success.opacity(0.18))
+                        .fill(isEngineOn ? StudioTheme.danger.opacity(0.18) : StudioTheme.success.opacity(0.18))
                 )
-                .foregroundStyle(viewModel.isRunning ? StudioTheme.danger : StudioTheme.success)
+                .foregroundStyle(isEngineOn ? StudioTheme.danger : StudioTheme.success)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!viewModel.isRunning && viewModel.isBusy)
-        .opacity(!viewModel.isRunning && viewModel.isBusy ? 0.4 : 1)
-        .help(viewModel.isRunning ? "Stop Engine" : "Start Engine")
+        .disabled(!isEngineOn && viewModel.isBusy)
+        .opacity(!isEngineOn && viewModel.isBusy ? 0.4 : 1)
+        .help(isEngineOn ? "Stop Engine" : "Start Engine")
     }
 
     @ViewBuilder
@@ -405,7 +413,8 @@ struct MultiTrackView: View {
                     viewModel.stopRecordingByOperator()
                     viewModel.controller.recorder.finishBeforeExit(completion)
                     return true
-                }
+                },
+                willTerminate: { viewModel.prepareForNormalExit() }
             )
         )
     }

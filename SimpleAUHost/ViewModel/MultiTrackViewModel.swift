@@ -1,5 +1,5 @@
-import AVFoundation
 import Combine
+import CoreAudio
 import SwiftUI
 
 enum StartupSavedSessionSelection: String, CaseIterable, Identifiable {
@@ -34,11 +34,6 @@ final class MultiTrackViewModel: ObservableObject {
         }
     }
 
-    struct SessionReloadRetryContext {
-        let sessionURL: URL
-        let reopensAsTemplate: Bool
-    }
-
     @Published private(set) var inputDevices: [AudioDeviceInfo] = []
     @Published private(set) var outputDevices: [AudioDeviceInfo] = []
     @Published private(set) var plugins: [AudioUnitPluginInfo] = [] {
@@ -49,7 +44,13 @@ final class MultiTrackViewModel: ObservableObject {
     }
     private(set) var pluginsByID: [String: AudioUnitPluginInfo] = [:]
     private(set) var availablePluginIDs: Set<String> = []
-    @Published var selectedInputDeviceID: AudioDeviceID?
+    @Published var selectedInputDeviceID: AudioDeviceID? {
+        didSet {
+            if let device = selectedInputDevice { preferredDevice = PreferredAudioDevice(uid: device.uid, name: device.name) }
+        }
+    }
+    /// The interface the show belongs to, remembered while it is disconnected.
+    var preferredDevice: PreferredAudioDevice?
     @Published var selectedOutputDeviceID: AudioDeviceID?
     @Published var selectedBufferSize: Int = DefaultBufferSizes.hardwareFrames
     @Published var customBufferSizeText = String(DefaultBufferSizes.hardwareFrames)
@@ -57,12 +58,35 @@ final class MultiTrackViewModel: ObservableObject {
     @Published var broadcastInternalBufferText = String(DefaultBufferSizes.broadcastFrames)
     @Published var broadcastPrerollMultiplier = DefaultBufferSizes.broadcastPrerollMultiplier
     @Published var tracks: [MultiTrackTrackConfiguration] = []
-    @Published var isRunning = false
+    @Published var isRunning = false {
+        didSet { if isRunning != oldValue { scheduleRecoverySnapshot() } }
+    }
+    /// Set while the app tries to bring the audio back on its own.
+    @Published var recovery: EngineRecovery? {
+        didSet { if (recovery == nil) != (oldValue == nil) { scheduleRecoverySnapshot() } }
+    }
+    var recoveryTask: Task<Void, Never>?
+    /// The operator's take was interrupted and continues once the audio is back.
+    @Published var resumesRecording = false
+    /// Set while the engine starts.
+    @Published var engineStart: EngineStart?
+    /// The engine uses the show as it was when it began to start, so nobody may edit it from then on.
+    var isSetupLocked: Bool { isRunning || engineStart != nil }
+    /// Waits for the files of an interrupted take, to continue it in a new one.
+    var recordingResumeTask: Task<Void, Never>?
+    var recoveryAttempt = 0
+    var recoveryDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)]
+    var engineStartedAt: ContinuousClock.Instant?
+    var deviceListRevision = 0
+    private var deviceListObserver: AudioDeviceListObserver?
+    var deviceRefreshTask: Task<Void, Never>?
     private let recordingDefaults: UserDefaults
     @Published var recordingSettings: RecordingSettings {
         didSet { recordingSettings.save(to: recordingDefaults) }
     }
-    @Published var recordingPhase: RecordingPhase = .idle
+    @Published var recordingPhase: RecordingPhase = .idle {
+        didSet { if recordingPhase != oldValue { scheduleRecoverySnapshot() } }
+    }
     @Published var recordingError: String?
     @Published var lastRecordingFolder: URL?
     @Published var autoRecordSettings: AutoRecordSettings {
@@ -85,12 +109,7 @@ final class MultiTrackViewModel: ObservableObject {
     @Published private(set) var embeddedPluginEditorPluginID: UUID?
     @Published private(set) var audioDropoutCount: UInt64 = 0
     @Published private(set) var droppedFrameCount: UInt64 = 0
-    @Published private(set) var telemetrySummary = "0 / 0 frames"
-    @Published private(set) var ringTelemetrySummary = "0 / 0 frames"
-    @Published private(set) var workerTelemetrySummary = "0 shards · avg 0/0 µs · peak 0/0 µs · 0% · 0/s"
-    @Published private(set) var realtimeTelemetrySummary = "0 tracks · avg 0 µs · peak 0 µs"
-    @Published private(set) var bufferedTelemetrySummary = "0 tracks · 0 shards · avg 0/0 µs · peak 0/0 µs · 0% · 0/s"
-    @Published private(set) var broadcastTelemetrySummary = "0 tracks · 0 shards · avg 0/0 µs · peak 0/0 µs · 0% · 0/s"
+    @Published private(set) var engineTelemetry = EngineTelemetryStrings()
     @Published var currentSessionName = "Untitled Show"
     @Published var sessionWarnings: [String] = []
     @Published var managedSessions: [ManagedSessionFile] = []
@@ -135,10 +154,24 @@ final class MultiTrackViewModel: ObservableObject {
     @Published var isTestingChurchToolsConnection = false
     @Published var isRefreshingChurchToolsSetlist = false
     @Published var tuneState = MultiTrackTuneState()
-    @Published private var trackPluginLatencyFrames: [UUID: Int] = [:]
+    @Published var trackPluginLatencyFrames: [UUID: Int] = [:]
 
     private let catalog = AudioHostController()
-    let controller = MultiTrackAudioHostController()
+    let availableDevices: @Sendable () throws -> [AudioDeviceInfo]
+    let requestMicrophoneAccess: @Sendable () async -> Bool
+    /// Nil where nothing may be written, as in tests.
+    let recoveryStore: SessionRecoveryStore?
+    let crashRelauncher: CrashRelauncher?
+    var recoverySnapshotTask: Task<Void, Never>?
+    /// How the app ended last time, until the show is open.
+    var lastExit: SessionRecoverySnapshot?
+    var launch = CrashRelauncher.Launch.normal
+    var hasCheckedLastExit = false
+    /// Unsaved changes from before an unexpected exit, offered to the operator.
+    @Published var recoveredSession: SessionRecoverySnapshot?
+    @Published var relaunchesAfterCrash = true
+    @Published var usesParallelRealtime = true
+    let controller: MultiTrackAudioHostController
     let meterStore = TrackMeterStore()
     let companionControlServer: CompanionControlServer
     let companionUserDefaults: UserDefaults
@@ -154,12 +187,11 @@ final class MultiTrackViewModel: ObservableObject {
     var churchToolsRefreshTask: Task<Void, Never>?
     var churchToolsConnectionTestTask: Task<Void, Never>?
     var latencyBufferSettings = MultiTrackLatencyBufferSettings(hardwareBufferSize: DefaultBufferSizes.hardwareFrames)
-    private var audioDropoutMonitorTask: Task<Void, Never>?
-    private var startupDropoutResetTask: Task<Void, Never>?
+    var audioDropoutMonitorTask: Task<Void, Never>?
     var trackMeterPollTimer: Timer?
     var currentSessionURL: URL?
-    private var telemetryPublishingEnabled = false
-    private let telemetryPublishingEnabledFlag = AtomicCounter()
+    private(set) var telemetryPublishingEnabled = false
+    let telemetryPublishingEnabledFlag = AtomicCounter()
     private var startupSessionExistenceTask: Task<Void, Never>?
     var copiedTrackProcessing: CopiedTrackProcessing?
     private var persistenceCancellables = Set<AnyCancellable>()
@@ -169,11 +201,10 @@ final class MultiTrackViewModel: ObservableObject {
     var sessionLoadAttemptToken: UInt64 = 0
     private var isLoadingCatalog = false
     private var needsCatalogReload = false
-    private var isStoppingEngine = false
+    var isStoppingEngine = false
     var hasAppliedStartupSessionPreference = false
-    private var hasAppliedStartupEnginePreference = false
+    var hasAppliedStartupEnginePreference = false
     var isCurrentSessionStartupTemplate = false
-    var sessionReloadRetryContext: SessionReloadRetryContext?
 
     init(
         userDefaults: UserDefaults = .standard,
@@ -184,8 +215,18 @@ final class MultiTrackViewModel: ObservableObject {
             service: "dev.staubichsauger.SimpleAUHost.companion",
             account: "networkAccessToken"
         ),
-        companionInterfaceSource: @escaping () -> [CompanionNetworkInterface] = CompanionNetworkInterface.current
+        companionInterfaceSource: @escaping () -> [CompanionNetworkInterface] = CompanionNetworkInterface.current,
+        controller: MultiTrackAudioHostController = MultiTrackAudioHostController(),
+        availableDevices: @escaping @Sendable () throws -> [AudioDeviceInfo] = { try AudioHostController().availableDevices() },
+        requestMicrophoneAccess: @escaping @Sendable () async -> Bool = MicrophoneAccess.request,
+        recoveryStore: SessionRecoveryStore? = .shared,
+        crashRelauncher: CrashRelauncher? = .shared
     ) {
+        self.controller = controller
+        self.availableDevices = availableDevices
+        self.requestMicrophoneAccess = requestMicrophoneAccess
+        self.recoveryStore = recoveryStore
+        self.crashRelauncher = crashRelauncher
         self.companionInterfaceSource = companionInterfaceSource
         self.companionControlServer = companionControlServer
         self.companionUserDefaults = userDefaults
@@ -203,6 +244,12 @@ final class MultiTrackViewModel: ObservableObject {
         loadPersistedChurchToolsSettings()
         setupSessionChangeObservers()
         setupPluginRegistrationObserver()
+        controller.editorDidClose = { [weak self] trackID in self?.captureLivePluginStates(of: trackID) }
+        loadRecoveryPreferences()
+        loadEnginePreferences()
+        deviceListObserver = AudioDeviceListObserver { [weak self] in
+            Task { @MainActor [weak self] in self?.deviceListDidChange() }
+        }
         loadPersistedCompanionNetworkAccess()
         startCompanionControlServer()
         updateCompanionNetworkMonitoring()
@@ -211,7 +258,10 @@ final class MultiTrackViewModel: ObservableObject {
 
     deinit {
         audioDropoutMonitorTask?.cancel()
-        startupDropoutResetTask?.cancel()
+        recoveryTask?.cancel()
+        recordingResumeTask?.cancel()
+        deviceRefreshTask?.cancel()
+        recoverySnapshotTask?.cancel()
         startupSessionExistenceTask?.cancel()
         churchToolsRefreshTask?.cancel()
         churchToolsConnectionTestTask?.cancel()
@@ -401,21 +451,20 @@ final class MultiTrackViewModel: ObservableObject {
         }
 
         do {
-            let (allDevices, availablePlugins, sessions) = try await Task.detached(priority: .userInitiated) { [catalog] in
+            let (allDevices, availablePlugins, sessions) = try await Task.detached(priority: .userInitiated) { [catalog, availableDevices] in
                 _ = try? SAHManagedSessionStore.ensureDirectories()
-                let devices = try catalog.availableDevices()
+                let devices = try availableDevices()
                 let plugins = try catalog.availablePlugins()
                 let managed = (try? SAHManagedSessionStore.managedSessions()) ?? []
                 return (devices, plugins, managed)
             }.value
 
             isApplyingSessionState = true
-            let duplexDevices = allDevices.filter { $0.inputChannelCount > 0 && $0.outputChannelCount > 0 }
-            inputDevices = duplexDevices
-            outputDevices = duplexDevices
+            applyDevices(allDevices)
             plugins = availablePlugins
 
-            if selectedInputDeviceID == nil {
+            // A show whose interface is missing keeps waiting for it instead of moving to another one.
+            if selectedInputDeviceID == nil, preferredDevice == nil {
                 let defaultInputID = try? catalog.defaultInputDeviceID()
                 let defaultOutputID = try? catalog.defaultOutputDeviceID()
                 selectedAudioDeviceID =
@@ -450,15 +499,32 @@ final class MultiTrackViewModel: ObservableObject {
         }
     }
 
+    /// Updates the device lists and finds the chosen interface again. Its ID changes with every connection.
+    func applyDevices(_ devices: [AudioDeviceInfo]) {
+        let wasApplying = isApplyingSessionState
+        isApplyingSessionState = true
+        defer { isApplyingSessionState = wasApplying }
+        let duplexDevices = devices.filter { $0.inputChannelCount > 0 && $0.outputChannelCount > 0 }
+        if inputDevices != duplexDevices {
+            inputDevices = duplexDevices
+            outputDevices = duplexDevices
+        }
+        guard let preferredDevice else { return }
+        let found = duplexDevices.first { $0.uid == preferredDevice.uid }?.id
+        if selectedInputDeviceID != found || selectedOutputDeviceID != found { selectedAudioDeviceID = found }
+    }
+
     func applyStartupEnginePreferenceIfNeeded() {
         guard !hasAppliedStartupEnginePreference else { return }
         hasAppliedStartupEnginePreference = true
 
         guard startsEngineOnLaunch else { return }
-        startEngine()
+        startEngineUnattended(resumesRecording: false)
     }
 
     func handleDeviceSelectionChange() {
+        // A reconnected interface must not change the settings of the show.
+        guard !isRunning, !isRecovering else { return }
         selectedOutputDeviceID = selectedInputDeviceID
         sanitizeTracks(clampTrackRouting: false)
         updateSessionWarnings()
@@ -488,6 +554,7 @@ final class MultiTrackViewModel: ObservableObject {
             return
         }
 
+        captureEmbeddedPluginEditorState()
         let previousSession = embeddedPluginEditorSession
         embeddedPluginEditorSession = nil
         embeddedPluginEditorTrackID = trackID
@@ -518,10 +585,16 @@ final class MultiTrackViewModel: ObservableObject {
     }
 
     func clearEmbeddedPluginEditor() {
+        captureEmbeddedPluginEditorState()
         embeddedPluginEditorSession?.invalidate()
         embeddedPluginEditorSession = nil
         embeddedPluginEditorTrackID = nil
         embeddedPluginEditorPluginID = nil
+    }
+
+    /// Somebody may just have changed this plugin, so the recovery snapshot needs its new state.
+    private func captureEmbeddedPluginEditorState() {
+        if embeddedPluginEditorSession != nil { captureLivePluginStates(of: embeddedPluginEditorTrackID) }
     }
 
     func popOutEmbeddedPluginEditor() {
@@ -622,31 +695,24 @@ final class MultiTrackViewModel: ObservableObject {
         return outputChannelsAreAvailable(for: track, proposedStartChannel: track.outputStartChannel)
     }
 
-    func internalBufferDescription(for track: MultiTrackTrackConfiguration) -> String {
-        let internalFrames = latencyBufferSettings.internalFrames(
-            for: track.latencyClass,
-            hardwareBufferSize: selectedBufferSize
-        )
-        return "\(track.latencyClass.title): \(internalFrames) internal frames"
+    /// What the engine does now, or would do with the current settings.
+    func latencyPlan(for latencyClass: TrackLatencyClass) -> TrackLatencyPlan {
+        controller.currentRuntime?.plan(for: latencyClass)
+            ?? TrackLatencyPlan(latencyClass: latencyClass, settings: latencyBufferSettings, hardwareBufferSize: selectedBufferSize)
     }
 
+    func classDelayReadout(_ latencyClass: TrackLatencyClass) -> String {
+        EngineTelemetryFormatter.delay(latencyPlan(for: latencyClass).delayFrames, sampleRate: activeSampleRate)
+    }
+
+    private var activeSampleRate: Double {
+        controller.currentRuntime?.format.sampleRate ?? selectedInputDevice?.nominalSampleRate ?? 0
+    }
+
+    /// The delay the engine really applies, on top of the hardware round trip.
     func latencyReadout(for track: MultiTrackTrackConfiguration) -> String {
-        let internalFrames = latencyBufferSettings.internalFrames(
-            for: track.latencyClass,
-            hardwareBufferSize: selectedBufferSize
-        )
-        let latencyClassFrames = max(0, internalFrames - selectedBufferSize)
-        let broadcastSafetyFrames = track.latencyClass == .broadcast
-            ? max(0, latencyBufferSettings.broadcastPrerollMultiplier - 1) * internalFrames
-            : 0
-        let pluginLatencyFrames = trackPluginLatencyFrames[track.id] ?? 0
-        let addedFrames = latencyClassFrames + broadcastSafetyFrames + pluginLatencyFrames
-        let sampleRate = selectedInputDevice?.nominalSampleRate ?? selectedOutputDevice?.nominalSampleRate ?? 0
-        guard sampleRate > 0 else {
-            return "+\(addedFrames) fr"
-        }
-        let milliseconds = Double(addedFrames) / sampleRate * 1_000
-        return "+\(addedFrames) fr / \(Self.latencyFormatter.string(from: NSNumber(value: milliseconds)) ?? "0.0") ms"
+        let addedFrames = latencyPlan(for: track.latencyClass).delayFrames + (trackPluginLatencyFrames[track.id] ?? 0)
+        return "+" + EngineTelemetryFormatter.delay(addedFrames, sampleRate: activeSampleRate)
     }
 
     func applyCustomBufferSize() {
@@ -690,93 +756,7 @@ final class MultiTrackViewModel: ObservableObject {
         statusMessage = "Ready."
     }
 
-    func toggleStartStop() {
-        if isRunning {
-            stopEngine()
-            return
-        }
-
-        startEngine()
-    }
-
-    func startEngine() {
-        guard canStart else {
-            if presentSessionDeviceResolutionAlertIfNeeded() {
-                return
-            }
-            presentStartFailureAlert(messages: startValidationFailureMessages())
-            return
-        }
-
-        sessionLoadAttemptToken &+= 1
-        isBusy = true
-        statusMessage = "Requesting microphone access..."
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            let granted = await self.requestMicrophoneAccessIfNeeded()
-            guard granted else {
-                self.isBusy = false
-                self.presentStartFailureAlert(messages: ["Microphone access was not granted."])
-                return
-            }
-
-            do {
-                let configuration = try self.makeConfiguration()
-                let initialTuneBypassed = !self.tuneState.isEnabled
-                let initialTuneKey = self.tuneState.appliedKey.normalized
-                self.statusMessage = "Starting audio engine..."
-                let controller = self.controller
-                try await Task.detached(priority: .userInitiated) {
-                    try controller.start(
-                        configuration: configuration,
-                        initialTuneBypassed: initialTuneBypassed,
-                        initialTuneKey: initialTuneKey
-                    )
-                }.value
-                let currentTuneBypassed = !self.tuneState.isEnabled
-                if currentTuneBypassed != initialTuneBypassed {
-                    _ = try self.controller.setTuneBypassed(currentTuneBypassed)
-                }
-                let currentTuneKey = self.tuneState.appliedKey.normalized
-                if currentTuneKey != initialTuneKey {
-                    _ = try self.controller.applyTuneKeySelection(currentTuneKey)
-                }
-                self.syncTrackSignalControlsToRunningEngine()
-                self.syncTuneStrengthSelectionsFromRunningEngine()
-                self.isRunning = true
-                // Capture baseline state for untouched inserts without marking dirty so
-                // subsequent live knob edits can be accurately detected on Stop or Quit.
-                self.captureLivePluginStates(marksSessionDirty: false)
-                self.refreshTrackPluginLatencyFrames()
-                self.refreshPublishedTelemetry()
-                self.startTrackMeterPolling()
-                self.startAudioDropoutMonitoring()
-                self.scheduleStartupDropoutReset()
-                self.statusMessage = "Running."
-            } catch {
-                self.stopTrackMeterPolling(resetMeters: true)
-                self.audioDropoutMonitorTask?.cancel()
-                self.audioDropoutMonitorTask = nil
-                self.startupDropoutResetTask?.cancel()
-                self.startupDropoutResetTask = nil
-                self.refreshPublishedTelemetry()
-                self.clearEmbeddedPluginEditor()
-                let controller = self.controller
-                await Task.detached(priority: .userInitiated) {
-                    controller.stop()
-                }.value
-                self.isRunning = false
-                self.trackPluginLatencyFrames = [:]
-                self.presentStartFailureAlert(messages: [error.localizedDescription])
-            }
-
-            self.isBusy = false
-        }
-    }
-
-    private func presentStartFailureAlert(messages: [String]) {
+    func presentStartFailureAlert(messages: [String]) {
         let normalizedMessages = messages
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -788,7 +768,7 @@ final class MultiTrackViewModel: ObservableObject {
         statusMessage = displayMessages.first ?? "Engine failed to start."
     }
 
-    private func startValidationFailureMessages() -> [String] {
+    func startValidationFailureMessages() -> [String] {
         var messages: [String] = []
 
         if selectedInputDevice == nil {
@@ -809,46 +789,6 @@ final class MultiTrackViewModel: ObservableObject {
 
         messages.append(contentsOf: invalidTrackMessages)
         return messages
-    }
-
-    private func stopEngine() {
-        beginStoppingEngine(finalStatusMessage: "Stopped.")
-    }
-
-    private func beginStoppingEngine(
-        finalStatusMessage: String,
-        interimStatusMessage: String = "Stopping..."
-    ) {
-        guard !isStoppingEngine else { return }
-        isStoppingEngine = true
-        stopRecording()
-        clearEmbeddedPluginEditor()
-        controller.closePluginEditorWindows()
-        stopTrackMeterPolling(resetMeters: true)
-        audioDropoutMonitorTask?.cancel()
-        audioDropoutMonitorTask = nil
-        startupDropoutResetTask?.cancel()
-        startupDropoutResetTask = nil
-        refreshPublishedTelemetry()
-        captureLivePluginStates()
-        isRunning = false
-        isBusy = true
-        trackPluginLatencyFrames = [:]
-        statusMessage = interimStatusMessage
-
-        let controller = self.controller
-        Task { [weak self, controller] in
-            await Task.detached(priority: .userInitiated) {
-                controller.beginStop()
-                controller.joinStopped()
-            }.value
-
-            guard let self else { return }
-            self.refreshPublishedTelemetry()
-            self.isStoppingEngine = false
-            self.isBusy = false
-            self.statusMessage = controller.runtimeStatusMessage() ?? finalStatusMessage
-        }
     }
 
     func hasUnsavedChangesIncludingLivePlugins() -> Bool {
@@ -905,9 +845,9 @@ final class MultiTrackViewModel: ObservableObject {
     func updateSessionWarnings() {
         var warnings: [String] = []
 
-        let inputUnavailable = (sessionReloadRetryContext != nil && selectedInputDevice == nil)
+        let inputUnavailable = (preferredDevice != nil && selectedInputDevice == nil)
             || (selectedInputDeviceID != nil && !inputDevices.contains(where: { $0.id == selectedInputDeviceID }))
-        let outputUnavailable = (sessionReloadRetryContext != nil && selectedOutputDevice == nil)
+        let outputUnavailable = (preferredDevice != nil && selectedOutputDevice == nil)
             || (selectedOutputDeviceID != nil && !outputDevices.contains(where: { $0.id == selectedOutputDeviceID }))
 
         if inputUnavailable || outputUnavailable {
@@ -1008,7 +948,7 @@ final class MultiTrackViewModel: ObservableObject {
         )
     }
 
-    private func makeConfiguration() throws -> MultiTrackHostConfiguration {
+    func makeConfiguration() throws -> MultiTrackHostConfiguration {
         guard
             let inputDevice = selectedInputDevice,
             let outputDevice = selectedOutputDevice
@@ -1046,84 +986,11 @@ final class MultiTrackViewModel: ObservableObject {
         refreshPublishedTelemetry()
     }
 
-    private func scheduleStartupDropoutReset() {
-        startupDropoutResetTask?.cancel()
-        startupDropoutResetTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.startupDropoutGracePeriod)
-            guard !Task.isCancelled, let self, self.isRunning else { return }
-            self.controller.resetDropoutCounters()
-            self.refreshPublishedTelemetry()
-            self.startupDropoutResetTask = nil
-        }
-    }
-
     func setTelemetryPublishingEnabled(_ enabled: Bool) {
         telemetryPublishingEnabled = enabled
         telemetryPublishingEnabledFlag.store(enabled ? 1 : 0)
         guard enabled else { return }
         refreshPublishedTelemetry()
-    }
-
-    private func requestMicrophoneAccessIfNeeded() async -> Bool {
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized:
-            return true
-        case .notDetermined:
-            return await withCheckedContinuation { continuation in
-                AVCaptureDevice.requestAccess(for: .audio) { granted in
-                    continuation.resume(returning: granted)
-                }
-            }
-        default:
-            return false
-        }
-    }
-
-    private func startAudioDropoutMonitoring() {
-        audioDropoutMonitorTask?.cancel()
-        audioDropoutMonitorTask = nil
-        let controller = self.controller
-        let telemetryFlag = self.telemetryPublishingEnabledFlag
-        audioDropoutMonitorTask = Task.detached(priority: .utility) { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-
-                let runtimeStatus = controller.runtimeStatusMessage()
-                if let runtimeStatus {
-                    let dropoutCount = controller.audioDropoutCount()
-                    let droppedFrameCount = controller.droppedFrameCount()
-                    let telemetry = controller.telemetrySnapshot()
-                    await MainActor.run {
-                        self.applyTelemetrySnapshot(
-                            dropoutCount: dropoutCount,
-                            droppedFrameCount: droppedFrameCount,
-                            telemetry: telemetry
-                        )
-                        self.beginStoppingEngine(
-                            finalStatusMessage: runtimeStatus,
-                            interimStatusMessage: runtimeStatus
-                        )
-                    }
-                    return
-                }
-
-                if telemetryFlag.load() != 0 {
-                    let dropoutCount = controller.audioDropoutCount()
-                    let droppedFrameCount = controller.droppedFrameCount()
-                    let telemetry = controller.telemetrySnapshot()
-                    await MainActor.run {
-                        guard self.telemetryPublishingEnabled else { return }
-                        self.applyTelemetrySnapshot(
-                            dropoutCount: dropoutCount,
-                            droppedFrameCount: droppedFrameCount,
-                            telemetry: telemetry
-                        )
-                    }
-                }
-
-                try? await Task.sleep(for: .milliseconds(250))
-            }
-        }
     }
 
     static let templateDateFormatter: DateFormatter = {
@@ -1133,16 +1000,9 @@ final class MultiTrackViewModel: ObservableObject {
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
     }()
-    private static let latencyFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.minimumFractionDigits = 1
-        formatter.maximumFractionDigits = 1
-        return formatter
-    }()
-    private static let startupDropoutGracePeriod: Duration = .seconds(1)
 }
 
-private extension MultiTrackViewModel {
+extension MultiTrackViewModel {
     func refreshPublishedTelemetry() {
         refreshTrackPluginLatencyFrames()
         applyTelemetrySnapshot(
@@ -1177,25 +1037,8 @@ private extension MultiTrackViewModel {
         if self.droppedFrameCount != droppedFrameCount {
             self.droppedFrameCount = droppedFrameCount
         }
-        let formattedTelemetry = EngineTelemetryFormatter.strings(for: telemetry)
-        if telemetrySummary != formattedTelemetry.telemetrySummary {
-            telemetrySummary = formattedTelemetry.telemetrySummary
-        }
-        if ringTelemetrySummary != formattedTelemetry.ringTelemetrySummary {
-            ringTelemetrySummary = formattedTelemetry.ringTelemetrySummary
-        }
-        if workerTelemetrySummary != formattedTelemetry.workerTelemetrySummary {
-            workerTelemetrySummary = formattedTelemetry.workerTelemetrySummary
-        }
-        if realtimeTelemetrySummary != formattedTelemetry.realtimeTelemetrySummary {
-            realtimeTelemetrySummary = formattedTelemetry.realtimeTelemetrySummary
-        }
-        if bufferedTelemetrySummary != formattedTelemetry.bufferedTelemetrySummary {
-            bufferedTelemetrySummary = formattedTelemetry.bufferedTelemetrySummary
-        }
-        if broadcastTelemetrySummary != formattedTelemetry.broadcastTelemetrySummary {
-            broadcastTelemetrySummary = formattedTelemetry.broadcastTelemetrySummary
-        }
+        let strings = EngineTelemetryFormatter.strings(for: telemetry)
+        if engineTelemetry != strings { engineTelemetry = strings }
     }
 
     func setupSessionChangeObservers() {
@@ -1260,6 +1103,7 @@ private extension MultiTrackViewModel {
         guard !isApplyingSessionState else { return }
         sessionEditRevision &+= 1
         hasUnsavedChanges = true
+        scheduleRecoverySnapshot()
     }
 
     /// Reloads the device/plugin catalog when Audio Unit registrations change
